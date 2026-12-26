@@ -1,0 +1,153 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  color-scheme: light;
+}
+
+body {
+  font-family: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  background-color: #f0f9ff;
+  color: #0f172a;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes mantra-smooth-appear {
+  from {
+    opacity: 0.94;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.smooth-appear {
+  animation: mantra-smooth-appear 160ms ease-out;
+}
+
+/* Checkerboard background for transparent PNG signature preview */
+.bg-checkerboard {
+  background-color: #ffffff;
+  background-image:
+    linear-gradient(45deg, #e2e8f0 25%, transparent 25%),
+    linear-gradient(-45deg, #e2e8f0 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #e2e8f0 75%),
+    linear-gradient(-45deg, transparent 75%, #e2e8f0 75%);
+  background-size: 16px 16px;
+  background-position:
+    0 0,
+    0 8px,
+    8px -8px,
+    -8px 0px;
+}
+
+/* Signature rendering rule: transparent background + multiply blend */
+.ttd-multiply {
+  background: transparent;
+  mix-blend-mode: multiply;
+}
+
+/* Official A4 print sheet styles — ukuran & margin 1:1 dengan @page */
+.a4-document {
+  font-family: "Times New Roman", Times, Georgia, serif;
+  color: #000000;
+  background: #ffffff;
+  width: 210mm;
+  min-height: 297mm;
+  padding: 12mm 14mm 14mm 14mm;
+  box-sizing: border-box;
+  box-shadow: 0 10px 30px -10px rgba(3, 105, 161, 0.22), 0 1px 4px rgba(15, 23, 42, 0.08);
+  border-radius: 2px;
+}
+
+.a4-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: "Times New Roman", Times, Georgia, serif;
+  color: #000000;
+}
+
+.a4-table th,
+.a4-table td {
+  border: 1px solid #000000;
+  padding: 5px 6px;
+  vertical-align: middle;
+}
+
+.a4-page-break {
+  page-break-after: always;
+  break-after: page;
+  margin-bottom: 24px;
+}
+
+.a4-page-break:last-child {
+  page-break-after: auto;
+  break-after: auto;
+  margin-bottom: 0;
+}
+
+@page {
+  size: A4 portrait;
+  margin: 12mm 14mm 14mm 14mm;
+}
+
+@media print {
+  html,
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  .a4-document {
+    width: 100% !important;
+    min-height: 0 !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+    border-radius: 0 !important;
+    background: #ffffff !important;
+  }
+
+  .a4-page-break {
+    margin-bottom: 0 !important;
+  }
+
+  .a4-sheet-wrapper {
+    box-shadow: none !important;
+    border: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: none !important;
+    width: 100% !important;
+    background: #ffffff !important;
+  }
+
+  .a4-table th,
+  .a4-table td {
+    border-color: #000000 !important;
+  }
+
+  .ttd-multiply {
+    background: transparent !important;
+    mix-blend-mode: multiply !important;
+  }
+}

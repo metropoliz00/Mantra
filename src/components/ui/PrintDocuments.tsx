@@ -1,0 +1,1109 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  AttendanceStatus,
+  CoachAttendance,
+  Extracurricular,
+  JournalEntry,
+  MantraProfile,
+  MeetingDate,
+  SchoolHoliday,
+  SchoolProfile,
+  Student,
+  StudentAttendance,
+} from '@/src/types/mantra';
+import {
+  formatScheduleDaysLabel,
+  getEndOfMonthIndonesianDate,
+  getMonthYearLabel,
+} from '@/src/lib/schedule';
+
+interface SignatureBlockProps {
+  schoolProfile: SchoolProfile;
+  headmasterProfile?: MantraProfile | null;
+  coachProfile?: MantraProfile | null;
+  coachProfiles?: MantraProfile[];
+  fallbackCoachLabel?: string;
+  bulanTahun: string;
+  showTtdPng?: boolean;
+  compactMargin?: boolean;
+}
+
+function resolveEffectiveCoaches(
+  coachProfiles?: MantraProfile[],
+  coachProfile?: MantraProfile | null
+): Array<MantraProfile | null> {
+  if (coachProfiles && coachProfiles.length > 0) return coachProfiles;
+  if (coachProfile) return [coachProfile];
+  return [null];
+}
+
+function getTahunAjaranSemesterLine(schoolProfile: SchoolProfile): string | null {
+  const parts: string[] = [];
+  if (schoolProfile.tahun_ajaran) parts.push(`Tahun Ajaran ${schoolProfile.tahun_ajaran}`);
+  if (schoolProfile.semester) parts.push(`Semester ${schoolProfile.semester}`);
+  return parts.length > 0 ? parts.join(' — ') : null;
+}
+
+function OfficialSignatureFooter({
+  schoolProfile,
+  headmasterProfile,
+  coachProfile,
+  coachProfiles,
+  fallbackCoachLabel = 'Pembina Ekstrakurikuler',
+  bulanTahun,
+  showTtdPng = true,
+  compactMargin = false,
+}: SignatureBlockProps) {
+  const kota = schoolProfile.kota_kecamatan || 'Kota';
+  const tanggalAkhir = getEndOfMonthIndonesianDate(bulanTahun);
+  const headmasterTtd = showTtdPng ? headmasterProfile?.ttd_url || null : null;
+  const effectiveCoaches = resolveEffectiveCoaches(coachProfiles, coachProfile);
+
+  if (effectiveCoaches.length <= 1) {
+    const singleCoach = effectiveCoaches[0];
+    const coachTtd = showTtdPng ? singleCoach?.ttd_url || null : null;
+    return (
+      <div
+        className={`${compactMargin ? 'mt-7' : 'mt-10'} grid grid-cols-2 gap-8 text-[12pt] leading-snug text-black`}
+        style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}
+      >
+        <div className="text-center">
+          <div>Mengetahui,</div>
+          <div>Kepala Sekolah</div>
+          <div className="mx-auto my-1 flex h-20 w-44 items-center justify-center">
+            {headmasterTtd ? (
+              <img
+                src={headmasterTtd}
+                alt="Tanda tangan Kepala Sekolah"
+                referrerPolicy="no-referrer"
+                className="ttd-multiply max-h-20 max-w-full object-contain"
+              />
+            ) : null}
+          </div>
+          <div className="font-bold underline">{schoolProfile.nama_kepala_sekolah || '-'}</div>
+          <div className="tabular-nums">NIP. {schoolProfile.nip_kepala_sekolah || '-'}</div>
+        </div>
+
+        <div className="text-center">
+          <div>
+            {kota}, {tanggalAkhir}
+          </div>
+          <div>{singleCoach?.jabatan || fallbackCoachLabel}</div>
+          <div className="mx-auto my-1 flex h-20 w-44 items-center justify-center">
+            {coachTtd ? (
+              <img
+                src={coachTtd}
+                alt="Tanda tangan Pembina"
+                referrerPolicy="no-referrer"
+                className="ttd-multiply max-h-20 max-w-full object-contain"
+              />
+            ) : null}
+          </div>
+          <div className="font-bold underline">{singleCoach?.nama || '-'}</div>
+        </div>
+      </div>
+    );
+  }
+
+  if (effectiveCoaches.length === 2) {
+    return (
+      <div
+        className={`${compactMargin ? 'mt-7' : 'mt-9'} grid grid-cols-3 gap-4 text-[11.5pt] leading-snug text-black`}
+        style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}
+      >
+        <div className="text-center">
+          <div>Mengetahui,</div>
+          <div>Kepala Sekolah</div>
+          <div className="mx-auto my-1 flex h-20 w-40 items-center justify-center">
+            {headmasterTtd ? (
+              <img
+                src={headmasterTtd}
+                alt="Tanda tangan Kepala Sekolah"
+                referrerPolicy="no-referrer"
+                className="ttd-multiply max-h-20 max-w-full object-contain"
+              />
+            ) : null}
+          </div>
+          <div className="font-bold underline">{schoolProfile.nama_kepala_sekolah || '-'}</div>
+          <div className="tabular-nums">NIP. {schoolProfile.nip_kepala_sekolah || '-'}</div>
+        </div>
+
+        {effectiveCoaches.map((coach, idx) => {
+          const coachTtd = showTtdPng ? coach?.ttd_url || null : null;
+          return (
+            <div key={coach?.id || idx} className="text-center">
+              <div>{idx === effectiveCoaches.length - 1 ? `${kota}, ${tanggalAkhir}` : '\u00A0'}</div>
+              <div>Pembina {idx + 1}</div>
+              <div className="mx-auto my-1 flex h-20 w-40 items-center justify-center">
+                {coachTtd ? (
+                  <img
+                    src={coachTtd}
+                    alt={`Tanda tangan Pembina ${idx + 1}`}
+                    referrerPolicy="no-referrer"
+                    className="ttd-multiply max-h-20 max-w-full object-contain"
+                  />
+                ) : null}
+              </div>
+              <div className="font-bold underline">{coach?.nama || '-'}</div>
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={`${compactMargin ? 'mt-5' : 'mt-7'} space-y-5 text-[11pt] leading-snug text-black`}
+      style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}
+    >
+      <div
+        className={`grid gap-4 ${
+          effectiveCoaches.length >= 4 ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'
+        }`}
+      >
+        {effectiveCoaches.map((coach, idx) => {
+          const coachTtd = showTtdPng ? coach?.ttd_url || null : null;
+          const isTopRight =
+            idx === Math.min(effectiveCoaches.length, effectiveCoaches.length >= 4 ? 4 : 3) - 1;
+          return (
+            <div key={coach?.id || idx} className="text-center">
+              <div>{isTopRight ? `${kota}, ${tanggalAkhir}` : '\u00A0'}</div>
+              <div>Pembina {idx + 1}</div>
+              <div className="mx-auto my-1 flex h-16 w-36 items-center justify-center">
+                {coachTtd ? (
+                  <img
+                    src={coachTtd}
+                    alt={`Tanda tangan Pembina ${idx + 1}`}
+                    referrerPolicy="no-referrer"
+                    className="ttd-multiply max-h-16 max-w-full object-contain"
+                  />
+                ) : null}
+              </div>
+              <div className="font-bold underline">{coach?.nama || '-'}</div>
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="mx-auto max-w-xs text-center">
+        <div>Mengetahui,</div>
+        <div>Kepala Sekolah</div>
+        <div className="mx-auto my-1 flex h-16 w-40 items-center justify-center">
+          {headmasterTtd ? (
+            <img
+              src={headmasterTtd}
+              alt="Tanda tangan Kepala Sekolah"
+              referrerPolicy="no-referrer"
+              className="ttd-multiply max-h-16 max-w-full object-contain"
+            />
+          ) : null}
+        </div>
+        <div className="font-bold underline">{schoolProfile.nama_kepala_sekolah || '-'}</div>
+        <div className="tabular-nums">NIP. {schoolProfile.nip_kepala_sekolah || '-'}</div>
+      </div>
+    </div>
+  );
+}
+
+// ============================================================================
+// A. CETAK DAFTAR HADIR PEMBINA / PELATIH
+// ============================================================================
+interface CoachAttendancePrintDocProps {
+  schoolProfile: SchoolProfile;
+  ekstra: Extracurricular;
+  kelasLabel?: string;
+  bulanTahun: string;
+  meetings: MeetingDate[];
+  holidays?: SchoolHoliday[];
+  coachProfile?: MantraProfile | null;
+  coachProfiles?: MantraProfile[];
+  headmasterProfile?: MantraProfile | null;
+  attendanceMap: Record<string, CoachAttendance>;
+  attendanceByCoachAndDate?: Record<string, CoachAttendance>;
+  showTtdPng?: boolean;
+}
+
+export function CoachAttendancePrintDoc({
+  schoolProfile,
+  ekstra,
+  kelasLabel,
+  bulanTahun,
+  meetings,
+  holidays = [],
+  coachProfile,
+  coachProfiles,
+  headmasterProfile,
+  attendanceMap,
+  attendanceByCoachAndDate,
+  showTtdPng = true,
+}: CoachAttendancePrintDocProps) {
+  const monthLabel = getMonthYearLabel(bulanTahun);
+  const periodeLine = getTahunAjaranSemesterLine(schoolProfile);
+  const activeKelas = kelasLabel?.trim() || ekstra.kelas;
+  const holidayByDate: Record<string, SchoolHoliday> = {};
+  holidays.forEach((h) => {
+    holidayByDate[h.tanggal] = h;
+  });
+  const activeHolidays = meetings
+    .map((m) => ({ meeting: m, holiday: holidayByDate[m.isoDate] }))
+    .filter((item): item is { meeting: MeetingDate; holiday: SchoolHoliday } => Boolean(item.holiday));
+
+  const effectiveCoaches = resolveEffectiveCoaches(coachProfiles, coachProfile);
+  const fallbackCoachLabel =
+    ekstra.jenis === 'program_khusus' ? 'Pembina Program' : 'Pembina Ekstrakurikuler';
+  const hasMultipleCoaches = effectiveCoaches.length > 1;
+  const isManyMeetings = meetings.length >= 6;
+
+  return (
+    <div className="a4-document">
+      <div className="mb-6 text-center leading-snug tracking-wide">
+        <div className="text-[13pt] font-bold uppercase">DAFTAR HADIR PEMBINA</div>
+        <div className="text-[13pt] font-bold uppercase">
+          {ekstra.jenis === 'program_khusus' ? 'PROGRAM KHUSUS' : 'EKSTRAKULIKULER'}{' '}
+          {ekstra.nama_ekstra} KELAS {activeKelas}
+        </div>
+        <div className="text-[13pt] font-bold uppercase">{schoolProfile.nama_sekolah}</div>
+        {periodeLine && (
+          <div className="mt-0.5 text-[10.5pt] font-bold">{periodeLine}</div>
+        )}
+      </div>
+
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-[11pt]">
+        <div>
+          Bulan : <span className="font-bold">{monthLabel}</span>
+        </div>
+        {ekstra.jam_pelaksanaan && (
+          <div>
+            Jam : <span className="font-bold tabular-nums">{ekstra.jam_pelaksanaan}</span>
+          </div>
+        )}
+        <div>
+          Jadwal :{' '}
+          <span className="font-bold">
+            Setiap {formatScheduleDaysLabel(ekstra)}
+            {ekstra.target_pertemuan_bulan ? ` (${ekstra.target_pertemuan_bulan}x/bln)` : ''}
+          </span>
+        </div>
+      </div>
+
+      <table className={`a4-table ${isManyMeetings ? 'text-[9.5pt]' : 'text-[10.5pt]'}`}>
+        <thead>
+          <tr>
+            <th rowSpan={2} className={`${isManyMeetings ? 'w-8' : 'w-10'} text-center font-bold`}>
+              NO
+            </th>
+            <th
+              rowSpan={2}
+              className={`${isManyMeetings ? 'min-w-[140px]' : 'min-w-[180px]'} text-center font-bold`}
+            >
+              NAMA
+            </th>
+            <th colSpan={Math.max(1, meetings.length)} className="text-center font-bold">
+              Tanggal
+            </th>
+          </tr>
+          <tr>
+            {meetings.map((m) => {
+              const holiday = holidayByDate[m.isoDate];
+              return (
+                <th
+                  key={m.isoDate}
+                  style={
+                    holiday
+                      ? { backgroundColor: '#FEE2E2', color: '#991B1B', WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' }
+                      : undefined
+                  }
+                  className={`${
+                    isManyMeetings
+                      ? 'w-[54px] px-0.5 text-[8pt] leading-tight'
+                      : 'w-24 text-[9.5pt]'
+                  } text-center font-bold tabular-nums`}
+                >
+                  {isManyMeetings ? (
+                    <>
+                      <div>{m.displayDate.slice(0, 5)}</div>
+                      <div>{m.displayDate.slice(6)}</div>
+                    </>
+                  ) : (
+                    m.displayDate
+                  )}
+                </th>
+              );
+            })}
+          </tr>
+        </thead>
+        <tbody>
+          {effectiveCoaches.map((coach, coachIdx) => {
+            const coachUserId = coach?.user_id;
+            const roleSubtitle = hasMultipleCoaches
+              ? `Pembina ${coachIdx + 1}`
+              : coach?.jabatan || fallbackCoachLabel;
+
+            return (
+              <tr key={coach?.id || coachIdx}>
+                <td className="h-24 text-center tabular-nums">{coachIdx + 1}</td>
+                <td className="px-3">
+                  <div className="font-bold">{coach?.nama || '-'}</div>
+                  <div className="text-[9.5pt]">{roleSubtitle}</div>
+                </td>
+                {meetings.map((m) => {
+                  const holiday = holidayByDate[m.isoDate];
+                  if (holiday) {
+                    if (coachIdx !== 0) return null;
+                    return (
+                      <td
+                        key={m.isoDate}
+                        rowSpan={effectiveCoaches.length}
+                        style={{
+                          backgroundColor: '#FEF2F2',
+                          color: '#991B1B',
+                          WebkitPrintColorAdjust: 'exact',
+                          printColorAdjust: 'exact',
+                        }}
+                        className="h-24 px-1.5 text-center align-middle"
+                      >
+                        <div className="text-[8.5pt] font-bold uppercase tracking-wide">LIBUR</div>
+                        <div className="mt-0.5 text-[7.5pt] leading-tight">{holiday.keterangan}</div>
+                      </td>
+                    );
+                  }
+                  const rec =
+                    (coachUserId && attendanceByCoachAndDate?.[`${coachUserId}__${m.isoDate}`]) ||
+                    (!hasMultipleCoaches ? attendanceMap[m.isoDate] : undefined);
+                  const isPresent = Boolean(rec?.status_hadir);
+                  return (
+                    <td key={m.isoDate} className="h-24 text-center align-middle">
+                      {isPresent ? (
+                        showTtdPng && coach?.ttd_url ? (
+                          <div className="flex flex-col items-center justify-center">
+                            <img
+                              src={coach.ttd_url}
+                              alt={`TTD Hadir ${coach.nama}`}
+                              referrerPolicy="no-referrer"
+                              className={`ttd-multiply object-contain ${
+                                isManyMeetings ? 'max-h-10 max-w-[48px]' : 'max-h-12 max-w-[78px]'
+                              }`}
+                            />
+                          </div>
+                        ) : !showTtdPng ? (
+                          <span className="inline-block h-12" aria-label="Ruang tanda tangan manual" />
+                        ) : (
+                          <span className="text-[10pt] font-bold">Hadir</span>
+                        )
+                      ) : (
+                        <span className="text-[9.5pt] text-neutral-400">-</span>
+                      )}
+                    </td>
+                  );
+                })}
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+
+      {activeHolidays.length > 0 && (
+        <div className="mt-3 text-[9.5pt] text-[#991B1B]">
+          <strong>Tanggal Merah / Libur:</strong>{' '}
+          {activeHolidays.map((item) => `${item.meeting.displayDate} (${item.holiday.keterangan})`).join(', ')}.
+        </div>
+      )}
+
+      <OfficialSignatureFooter
+        schoolProfile={schoolProfile}
+        headmasterProfile={headmasterProfile}
+        coachProfile={coachProfile}
+        coachProfiles={coachProfiles}
+        fallbackCoachLabel={fallbackCoachLabel}
+        bulanTahun={bulanTahun}
+        showTtdPng={showTtdPng}
+      />
+    </div>
+  );
+}
+
+// ============================================================================
+// B. CETAK DAFTAR HADIR SISWA
+// ============================================================================
+interface StudentAttendancePrintDocProps {
+  schoolProfile: SchoolProfile;
+  ekstra: Extracurricular;
+  kelasLabel?: string;
+  bulanTahun: string;
+  meetings: MeetingDate[];
+  holidays?: SchoolHoliday[];
+  students: Student[];
+  attendanceLookup: Record<string, StudentAttendance>; // key: `${siswa_id}__${tanggal}`
+  coachProfile?: MantraProfile | null;
+  coachProfiles?: MantraProfile[];
+  headmasterProfile?: MantraProfile | null;
+  showTtdPng?: boolean;
+  onPageCountChange?: (count: number) => void;
+}
+
+interface StudentPageSlice {
+  startIndex: number;
+  students: Student[];
+  showFooter: boolean;
+}
+
+interface StudentPaginationMetrics {
+  pageInnerHeight: number;
+  firstPageTopH: number;
+  contPageTopH: number;
+  theadH: number;
+  footerH: number;
+}
+
+function packStudentPages(
+  students: Student[],
+  rowHeights: number[],
+  metrics: StudentPaginationMetrics
+): StudentPageSlice[] {
+  if (students.length === 0) {
+    return [{ startIndex: 0, students: [], showFooter: true }];
+  }
+
+  const { pageInnerHeight, firstPageTopH, contPageTopH, theadH, footerH } = metrics;
+  const firstAvail = Math.max(220, pageInnerHeight - firstPageTopH - theadH);
+  const contAvail = Math.max(260, pageInnerHeight - contPageTopH - theadH);
+
+  interface DraftPage {
+    startIndex: number;
+    endIndex: number; // exclusive
+    usedH: number;
+  }
+
+  const drafts: DraftPage[] = [];
+  let cursor = 0;
+
+  while (cursor < students.length) {
+    const pageIdx = drafts.length;
+    const avail = pageIdx === 0 ? firstAvail : contAvail;
+    const startIndex = cursor;
+    let usedH = 0;
+
+    while (cursor < students.length) {
+      const h = rowHeights[cursor] ?? 28;
+      if (cursor > startIndex && usedH + h > avail) {
+        break;
+      }
+      usedH += h;
+      cursor++;
+    }
+
+    drafts.push({ startIndex, endIndex: cursor, usedH });
+  }
+
+  const pages: StudentPageSlice[] = drafts.map((d) => ({
+    startIndex: d.startIndex,
+    students: students.slice(d.startIndex, d.endIndex),
+    showFooter: false,
+  }));
+
+  const lastDraft = drafts[drafts.length - 1];
+  const lastAvail = drafts.length === 1 ? firstAvail : contAvail;
+
+  if (lastDraft.usedH + footerH <= lastAvail) {
+    pages[pages.length - 1].showFooter = true;
+    return pages;
+  }
+
+  // Footer tidak muat di halaman terakhir: pindahkan 2-3 baris terakhir ke lembar A4 baru
+  // agar kolom tabel tetap mengikuti dan tanda tangan tidak berdiri sendiri tanpa baris tabel.
+  const lastSlice = pages[pages.length - 1];
+  if (lastSlice.students.length > 1) {
+    const minCarry = Math.min(3, lastSlice.students.length - 1);
+    let carryCount = 0;
+    let carryH = 0;
+
+    while (lastSlice.students.length - carryCount > 1) {
+      const nextIdx = lastDraft.endIndex - 1 - carryCount;
+      const nextRowH = rowHeights[nextIdx] ?? 28;
+      if (carryCount >= minCarry && lastDraft.usedH - carryH <= lastAvail) {
+        break;
+      }
+      if (carryCount > 0 && carryH + nextRowH + footerH > contAvail) {
+        break;
+      }
+      carryH += nextRowH;
+      carryCount++;
+    }
+
+    if (carryCount > 0) {
+      const splitAt = lastDraft.endIndex - carryCount;
+      const prevStudents = students.slice(lastDraft.startIndex, splitAt);
+      const nextStudents = students.slice(splitAt, lastDraft.endIndex);
+      pages[pages.length - 1] = {
+        startIndex: lastDraft.startIndex,
+        students: prevStudents,
+        showFooter: false,
+      };
+      pages.push({
+        startIndex: splitAt,
+        students: nextStudents,
+        showFooter: true,
+      });
+      return pages;
+    }
+  }
+
+  // Fallback jika 1 baris sangat tinggi: buat halaman penutup khusus footer
+  pages.push({
+    startIndex: students.length,
+    students: [],
+    showFooter: true,
+  });
+  return pages;
+}
+
+function estimateStudentPages(
+  students: Student[],
+  hasPeriodeLine: boolean,
+  hasJamPelaksanaan: boolean,
+  hasActiveHolidays: boolean,
+  coachCount = 1
+): StudentPageSlice[] {
+  const rowHeights = students.map((stu) => {
+    const cleanLen = (stu.nama || '').trim().length;
+    const estLines = Math.max(1, Math.ceil(cleanLen / 28));
+    return 12 + estLines * 15;
+  });
+
+  const firstPageTopH =
+    (hasPeriodeLine ? 124 : 104) + (hasJamPelaksanaan ? 32 : 30);
+  const baseFooterH = hasActiveHolidays ? 260 : 230;
+  const footerH = coachCount >= 3 ? baseFooterH + 95 : baseFooterH;
+
+  return packStudentPages(students, rowHeights, {
+    pageInnerHeight: 1008,
+    firstPageTopH,
+    contPageTopH: 30,
+    theadH: 64,
+    footerH,
+  });
+}
+
+function pagesSignatureKey(pages: StudentPageSlice[]): string {
+  return pages
+    .map((p) => `${p.startIndex}:${p.students.length}:${p.showFooter ? 1 : 0}`)
+    .join('|');
+}
+
+export function StudentAttendancePrintDoc({
+  schoolProfile,
+  ekstra,
+  kelasLabel,
+  bulanTahun,
+  meetings,
+  holidays = [],
+  students,
+  attendanceLookup,
+  coachProfile,
+  coachProfiles,
+  headmasterProfile,
+  showTtdPng = true,
+  onPageCountChange,
+}: StudentAttendancePrintDocProps) {
+  const monthLabel = getMonthYearLabel(bulanTahun);
+  const periodeLine = getTahunAjaranSemesterLine(schoolProfile);
+  const activeKelas = kelasLabel?.trim() || ekstra.kelas;
+  const effectiveCoaches = resolveEffectiveCoaches(coachProfiles, coachProfile);
+  const holidayByDate: Record<string, SchoolHoliday> = {};
+  holidays.forEach((h) => {
+    holidayByDate[h.tanggal] = h;
+  });
+  const activeHolidays = meetings
+    .map((m) => ({ meeting: m, holiday: holidayByDate[m.isoDate] }))
+    .filter((item): item is { meeting: MeetingDate; holiday: SchoolHoliday } => Boolean(item.holiday));
+
+  const layoutSignature = [
+    ekstra.id,
+    activeKelas,
+    bulanTahun,
+    students.map((s) => `${s.id}:${s.nama.length}`).join(','),
+    meetings.map((m) => m.isoDate).join(','),
+    activeHolidays.map((h) => h.holiday.tanggal).join(','),
+    String(effectiveCoaches.length),
+    showTtdPng ? '1' : '0',
+  ].join('__');
+
+  const estimatedPages = useMemo(
+    () =>
+      estimateStudentPages(
+        students,
+        Boolean(periodeLine),
+        Boolean(ekstra.jam_pelaksanaan),
+        activeHolidays.length > 0,
+        effectiveCoaches.length
+      ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [layoutSignature]
+  );
+
+  const [measured, setMeasured] = useState<{
+    signature: string;
+    pages: StudentPageSlice[];
+  } | null>(null);
+
+  const pages = measured?.signature === layoutSignature ? measured.pages : estimatedPages;
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
+  useLayoutEffect(() => {
+    const root = containerRef.current;
+    if (!root || root.offsetWidth === 0 || students.length === 0) return;
+
+    const firstSheet = root.querySelector<HTMLElement>('[data-a4-sheet="0"]');
+    if (!firstSheet || firstSheet.clientWidth === 0) return;
+
+    const computed = window.getComputedStyle(firstSheet);
+    const padTop = parseFloat(computed.paddingTop) || 45;
+    const padBottom = parseFloat(computed.paddingBottom) || 53;
+    const fullA4HeightPx = (firstSheet.clientWidth * 297) / 210;
+    const pageInnerHeight = Math.max(700, fullA4HeightPx - padTop - padBottom - 6);
+
+    const firstTopEl = firstSheet.querySelector<HTMLElement>('[data-a4-first-top]');
+    const contTopEl = root.querySelector<HTMLElement>('[data-a4-cont-top]');
+    const theadEl = firstSheet.querySelector<HTMLElement>('[data-a4-thead]');
+    const footerEl = root.querySelector<HTMLElement>('[data-a4-footer]');
+
+    const firstPageTopH = firstTopEl ? firstTopEl.offsetHeight + 12 : 148;
+    const contPageTopH = contTopEl ? contTopEl.offsetHeight + 8 : 30;
+    const theadH = theadEl ? theadEl.offsetHeight : 64;
+    const footerH = footerEl ? footerEl.offsetHeight + 12 : 240;
+
+    const rowHeights: number[] = [];
+    let allMeasured = true;
+    for (let i = 0; i < students.length; i++) {
+      const rowEl = root.querySelector<HTMLElement>(`[data-student-row="${i}"]`);
+      if (!rowEl) {
+        allMeasured = false;
+        break;
+      }
+      rowHeights.push(rowEl.offsetHeight || 28);
+    }
+
+    if (!allMeasured) return;
+
+    const refined = packStudentPages(students, rowHeights, {
+      pageInnerHeight,
+      firstPageTopH,
+      contPageTopH,
+      theadH,
+      footerH,
+    });
+
+    if (pagesSignatureKey(refined) !== pagesSignatureKey(pages)) {
+      setMeasured({ signature: layoutSignature, pages: refined });
+    }
+  }, [layoutSignature, pages, students]);
+
+  useEffect(() => {
+    onPageCountChange?.(pages.length);
+  }, [pages.length, onPageCountChange]);
+
+  const studentTotals = useMemo(() => {
+    return students.map((student) => {
+      let countH = 0;
+      let countI = 0;
+      let countS = 0;
+      let countA = 0;
+      meetings.forEach((m) => {
+        if (holidayByDate[m.isoDate]) return;
+        const status = attendanceLookup[`${student.id}__${m.isoDate}`]?.status;
+        if (status === AttendanceStatus.HADIR) countH++;
+        else if (status === AttendanceStatus.IZIN) countI++;
+        else if (status === AttendanceStatus.SAKIT) countS++;
+        else if (status === AttendanceStatus.ALPA) countA++;
+      });
+      return { countH, countI, countS, countA };
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [students, meetings, attendanceLookup, holidays]);
+
+  const isManyMeetings = meetings.length >= 6;
+
+  const renderTableHead = () => (
+    <thead data-a4-thead="true">
+      <tr>
+        <th rowSpan={2} className={`${isManyMeetings ? 'w-7' : 'w-9'} text-center font-bold`}>
+          NO
+        </th>
+        <th rowSpan={2} className="text-center font-bold">
+          NAMA
+        </th>
+        <th rowSpan={2} className={`${isManyMeetings ? 'w-10' : 'w-14'} text-center font-bold`}>
+          KELAS
+        </th>
+        <th colSpan={Math.max(1, meetings.length)} className="text-center font-bold uppercase">
+          TANGGAL
+        </th>
+        <th colSpan={4} className="text-center font-bold uppercase">
+          REKAP
+        </th>
+      </tr>
+      <tr>
+        {meetings.map((m) => {
+          const holiday = holidayByDate[m.isoDate];
+          const dateParts = m.shortDayDate.split(' ');
+          return (
+            <th
+              key={m.isoDate}
+              style={
+                holiday
+                  ? {
+                      backgroundColor: '#FEE2E2',
+                      color: '#991B1B',
+                      WebkitPrintColorAdjust: 'exact',
+                      printColorAdjust: 'exact',
+                    }
+                  : undefined
+              }
+              className={`${
+                isManyMeetings
+                  ? 'w-[34px] px-0.5 text-[7pt] leading-tight'
+                  : 'w-[54px] whitespace-nowrap text-[8pt] leading-tight'
+              } text-center font-bold tabular-nums`}
+            >
+              {isManyMeetings && dateParts.length >= 2 ? (
+                <>
+                  <div>{dateParts[0]}</div>
+                  <div>{dateParts[1]}</div>
+                </>
+              ) : (
+                m.shortDayDate
+              )}
+            </th>
+          );
+        })}
+        <th className={`${isManyMeetings ? 'w-5 text-[8pt]' : 'w-7 text-[9pt]'} text-center font-bold`}>H</th>
+        <th className={`${isManyMeetings ? 'w-5 text-[8pt]' : 'w-7 text-[9pt]'} text-center font-bold`}>I</th>
+        <th className={`${isManyMeetings ? 'w-5 text-[8pt]' : 'w-7 text-[9pt]'} text-center font-bold`}>S</th>
+        <th className={`${isManyMeetings ? 'w-5 text-[8pt]' : 'w-7 text-[9pt]'} text-center font-bold`}>A</th>
+      </tr>
+    </thead>
+  );
+
+  return (
+    <div ref={containerRef}>
+      {pages.map((page, pageIdx) => {
+        const isFirstPage = pageIdx === 0;
+        const isLastPage = pageIdx === pages.length - 1;
+
+        return (
+          <div
+            key={`page-${pageIdx}`}
+            data-a4-sheet={pageIdx}
+            className={`a4-document ${!isLastPage ? 'a4-page-break' : ''}`}
+          >
+            {isFirstPage ? (
+              <div data-a4-first-top="true">
+                <div className="mb-5 text-center leading-snug tracking-wide">
+                  <div className="text-[13pt] font-bold uppercase">DAFTAR HADIR SISWA</div>
+                  <div className="text-[13pt] font-bold uppercase">
+                    {ekstra.jenis === 'program_khusus' ? 'PROGRAM KHUSUS' : 'EKSTRAKULIKULER'}{' '}
+                    {ekstra.nama_ekstra} KELAS {activeKelas}
+                  </div>
+                  <div className="text-[13pt] font-bold uppercase">{schoolProfile.nama_sekolah}</div>
+                  {periodeLine && (
+                    <div className="mt-0.5 text-[10.5pt] font-bold">{periodeLine}</div>
+                  )}
+                </div>
+
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-[11pt]">
+                  <div>
+                    Bulan : <span className="font-bold">{monthLabel}</span>
+                  </div>
+                  {ekstra.jam_pelaksanaan && (
+                    <div>
+                      Jam : <span className="font-bold tabular-nums">{ekstra.jam_pelaksanaan}</span>
+                    </div>
+                  )}
+                  <div>
+                    Jadwal :{' '}
+                    <span className="font-bold">
+                      Setiap {formatScheduleDaysLabel(ekstra)}
+                      {ekstra.target_pertemuan_bulan ? ` (${ekstra.target_pertemuan_bulan}x/bln)` : ''}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div
+                data-a4-cont-top="true"
+                className="mb-2 flex items-center justify-between border-b border-black/30 pb-1 text-[9.5pt]"
+              >
+                <div className="font-bold uppercase">
+                  DAFTAR HADIR SISWA — {ekstra.nama_ekstra} KELAS {activeKelas} ({monthLabel})
+                </div>
+                <div className="font-bold tabular-nums">
+                  Halaman {pageIdx + 1} / {pages.length}
+                </div>
+              </div>
+            )}
+
+            {(page.students.length > 0 || students.length === 0) && (
+              <table className={`a4-table ${isManyMeetings ? 'text-[9pt]' : 'text-[10pt]'}`}>
+                {renderTableHead()}
+                <tbody>
+                  {page.students.map((student, localIdx) => {
+                    const globalIdx = page.startIndex + localIdx;
+                    const totals = studentTotals[globalIdx] ?? {
+                      countH: 0,
+                      countI: 0,
+                      countS: 0,
+                      countA: 0,
+                    };
+
+                    return (
+                      <tr key={student.id} data-student-row={globalIdx}>
+                        <td className="text-center tabular-nums">{globalIdx + 1}</td>
+                        <td className="px-2">{student.nama}</td>
+                        <td className="text-center">{student.kelas}</td>
+                        {meetings.map((m) => {
+                          const holiday = holidayByDate[m.isoDate];
+                          if (holiday) {
+                            if (localIdx !== 0) return null;
+                            return (
+                              <td
+                                key={m.isoDate}
+                                rowSpan={page.students.length}
+                                style={{
+                                  backgroundColor: '#FEF2F2',
+                                  color: '#991B1B',
+                                  WebkitPrintColorAdjust: 'exact',
+                                  printColorAdjust: 'exact',
+                                }}
+                                className="px-1 text-center align-middle"
+                              >
+                                <div className="text-[7.5pt] font-bold uppercase tracking-wide">
+                                  LIBUR
+                                </div>
+                                <div className="mt-0.5 text-[7pt] leading-tight">
+                                  {holiday.keterangan}
+                                </div>
+                              </td>
+                            );
+                          }
+                          const status = attendanceLookup[`${student.id}__${m.isoDate}`]?.status;
+                          return (
+                            <td key={m.isoDate} className="text-center font-bold">
+                              {status ?? ''}
+                            </td>
+                          );
+                        })}
+                        <td className="text-center tabular-nums">{totals.countH}</td>
+                        <td className="text-center tabular-nums">{totals.countI}</td>
+                        <td className="text-center tabular-nums">{totals.countS}</td>
+                        <td className="text-center tabular-nums">{totals.countA}</td>
+                      </tr>
+                    );
+                  })}
+                  {students.length === 0 && (
+                    <tr>
+                      <td colSpan={meetings.length + 7} className="py-6 text-center italic">
+                        Belum ada anggota siswa terdaftar pada ekstrakurikuler ini.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            )}
+
+            {!isLastPage && pages.length > 1 && (
+              <div className="mt-2 flex items-center justify-between text-[8.5pt] italic text-neutral-700">
+                <span>Bersambung ke halaman {pageIdx + 2}...</span>
+                <span className="tabular-nums">
+                  Halaman {pageIdx + 1} / {pages.length}
+                </span>
+              </div>
+            )}
+
+            {page.showFooter && (
+              <div data-a4-footer="true">
+                <div className="mt-3 space-y-1 text-[9.5pt]">
+                  <div>
+                    Keterangan: <strong>H</strong> = Hadir, <strong>I</strong> = Izin,{' '}
+                    <strong>S</strong> = Sakit, <strong>A</strong> = Alpa.
+                  </div>
+                  {activeHolidays.length > 0 && (
+                    <div className="text-[#991B1B]">
+                      <strong>Tanggal Merah / Libur:</strong>{' '}
+                      {activeHolidays
+                        .map((item) => `${item.meeting.shortDayDate} (${item.holiday.keterangan})`)
+                        .join(', ')}
+                      .
+                    </div>
+                  )}
+                </div>
+
+                <OfficialSignatureFooter
+                  schoolProfile={schoolProfile}
+                  headmasterProfile={headmasterProfile}
+                  coachProfile={coachProfile}
+                  coachProfiles={coachProfiles}
+                  fallbackCoachLabel={
+                    ekstra.jenis === 'program_khusus'
+                      ? 'Pembina Program'
+                      : 'Pembina Ekstrakurikuler'
+                  }
+                  bulanTahun={bulanTahun}
+                  showTtdPng={showTtdPng}
+                />
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+// ============================================================================
+// C. CETAK JURNAL EKSTRAKURIKULER (1 Halaman A4 per Pertemuan)
+// ============================================================================
+interface JournalPrintDocProps {
+  schoolProfile: SchoolProfile;
+  ekstra: Extracurricular;
+  kelasLabel?: string;
+  bulanTahun: string;
+  entries: JournalEntry[];
+  coachProfile?: MantraProfile | null;
+  coachProfiles?: MantraProfile[];
+  headmasterProfile?: MantraProfile | null;
+  showTtdPng?: boolean;
+}
+
+export function JournalPrintDoc({
+  schoolProfile,
+  ekstra,
+  kelasLabel,
+  bulanTahun,
+  entries,
+  coachProfile,
+  coachProfiles,
+  headmasterProfile,
+  showTtdPng = true,
+}: JournalPrintDocProps) {
+  const periodeLine = getTahunAjaranSemesterLine(schoolProfile);
+  const activeKelas = kelasLabel?.trim() || ekstra.kelas;
+  const effectiveCoaches = resolveEffectiveCoaches(coachProfiles, coachProfile);
+  const hasThreeOrMoreCoaches = effectiveCoaches.length >= 3;
+
+  return (
+    <div>
+      {entries.map((entry, idx) => (
+        <div
+          key={entry.id || entry.tanggal}
+          className={`a4-document ${idx < entries.length - 1 ? 'a4-page-break' : ''}`}
+        >
+          <div className="mb-6 text-center uppercase leading-snug tracking-wide">
+            <div className="text-[13pt] font-bold">
+              {ekstra.jenis === 'program_khusus'
+                ? 'JURNAL PROGRAM KHUSUS'
+                : 'JURNAL EKSTRAKULIKULER'}
+            </div>
+            <div className="text-[13pt] font-bold">
+              {ekstra.nama_ekstra} KELAS {entry.kelas || activeKelas}
+            </div>
+            <div className="text-[13pt] font-bold">{schoolProfile.nama_sekolah}</div>
+            {periodeLine && (
+              <div className="mt-0.5 text-[10.5pt] font-bold">{periodeLine}</div>
+            )}
+          </div>
+
+          {ekstra.jam_pelaksanaan && (
+            <div className="mb-3 flex items-center justify-between text-[10.5pt]">
+              <div>
+                Hari / Jadwal :{' '}
+                <span className="font-bold">
+                  Setiap {formatScheduleDaysLabel(ekstra)}
+                  {ekstra.target_pertemuan_bulan ? ` (${ekstra.target_pertemuan_bulan}x/bln)` : ''}
+                </span>
+              </div>
+              <div>
+                Jam : <span className="font-bold tabular-nums">{ekstra.jam_pelaksanaan}</span>
+              </div>
+            </div>
+          )}
+
+          <table className="a4-table text-[10.5pt]">
+            <thead>
+              <tr>
+                <th className="w-10 text-center font-bold">NO</th>
+                <th className="w-36 text-center font-bold">Hari / Bulan</th>
+                <th className="text-center font-bold">URAIAN</th>
+                <th className="w-24 text-center font-bold">KELAS</th>
+                <th className="w-24 text-center font-bold">KEHADIRAN SISWA</th>
+                <th className="w-28 text-center font-bold">KET</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td className="pt-3 text-center align-top tabular-nums">1</td>
+                <td className="pt-3 text-center align-top leading-snug">
+                  <div className="font-bold">Pertemuan {entry.pertemuan_ke}</div>
+                  <div>{entry.hari_bulan_label}</div>
+                </td>
+                <td className="whitespace-pre-line pt-3 align-top leading-relaxed">
+                  {entry.uraian}
+                </td>
+                <td className="pt-3 text-center align-top">{entry.kelas || activeKelas}</td>
+                <td className="pt-3 text-center align-top font-bold tabular-nums">
+                  {entry.jumlah_hadir} Siswa
+                </td>
+                <td className="pt-3 text-center align-top">{entry.keterangan || '-'}</td>
+              </tr>
+            </tbody>
+          </table>
+
+          {/* Bagian Dokumentasi */}
+          <div className="mt-6 text-center" style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}>
+            <div className="mb-2.5 text-[11.5pt] font-bold uppercase tracking-wider">
+              DOKUMENTASI
+            </div>
+            <figure className="m-0">
+              <div
+                className={`mx-auto flex w-full max-w-[480px] items-center justify-center overflow-hidden border border-black bg-white p-1.5 ${
+                  hasThreeOrMoreCoaches ? 'max-h-[225px]' : 'max-h-[280px]'
+                }`}
+              >
+                {entry.foto_url ? (
+                  <img
+                    src={entry.foto_url}
+                    alt={`Dokumentasi ${ekstra.nama_ekstra} pertemuan ${entry.pertemuan_ke}`}
+                    referrerPolicy="no-referrer"
+                    className={`${hasThreeOrMoreCoaches ? 'max-h-[210px]' : 'max-h-[264px]'} w-full object-contain`}
+                  />
+                ) : (
+                  <div className="py-10 text-sm italic text-neutral-500">
+                    Foto dokumentasi belum tersedia
+                  </div>
+                )}
+              </div>
+              {entry.uraian?.trim() && (
+                <figcaption className="mx-auto mt-2 max-w-[480px] whitespace-pre-line text-center text-[9.5pt] italic leading-snug text-black">
+                  {entry.uraian.trim()}
+                </figcaption>
+              )}
+            </figure>
+          </div>
+
+          <OfficialSignatureFooter
+            schoolProfile={schoolProfile}
+            headmasterProfile={headmasterProfile}
+            coachProfile={coachProfile}
+            coachProfiles={coachProfiles}
+            fallbackCoachLabel={
+              ekstra.jenis === 'program_khusus' ? 'Pembina Program' : 'Pembina Ekstrakurikuler'
+            }
+            bulanTahun={entry.bulan_tahun || bulanTahun}
+            showTtdPng={showTtdPng}
+            compactMargin
+          />
+        </div>
+      ))}
+    </div>
+  );
+}
