@@ -8,6 +8,7 @@ import {
   DEFAULT_MENGAJI_MEETING_CLASSES,
   encodeProgramSchedule,
   extractMeetingClasses,
+  extractMeetingDates,
   extractScheduleDays,
   extractTargetMeetingsPerMonth,
 } from '@/src/lib/schedule';
@@ -677,6 +678,14 @@ function mapProgramKhususRow(item: unknown): Extracurricular {
     }
   }
 
+  let meetingDates = extractMeetingDates(rawSchedule);
+  if (!meetingDates && row.meeting_dates && typeof row.meeting_dates === 'object') {
+    const rawMdMap = row.meeting_dates as Record<string, Record<number, string>>;
+    if (rawMdMap && Object.keys(rawMdMap).length > 0) {
+      meetingDates = rawMdMap;
+    }
+  }
+
   if (isMengajiProgram && !meetingClasses && targetPertemuan === 8) {
     meetingClasses = DEFAULT_MENGAJI_MEETING_CLASSES;
   }
@@ -696,6 +705,7 @@ function mapProgramKhususRow(item: unknown): Extracurricular {
       ? row.siswa_ids.map((id) => String(id)).filter(Boolean)
       : [],
     meeting_classes: meetingClasses,
+    meeting_dates: meetingDates,
   };
 }
 
@@ -782,10 +792,14 @@ export async function saveProgramKhusus(
     jam_pelaksanaan: string;
     siswa_ids: string[];
     meeting_classes?: Record<number, string>;
+    meeting_dates?: Record<string, Record<number, string>>;
   }
 ): Promise<Extracurricular> {
-  if (actor.role !== UserRole.ADMIN) {
-    throw new Error('Hanya Admin yang dapat menambah atau mengubah Program Khusus.');
+  if (actor.role !== UserRole.ADMIN && actor.role !== UserRole.PEMBINA) {
+    throw new Error('Hanya Admin atau Pembina yang dapat menambah atau mengubah Program Khusus.');
+  }
+  if (actor.role === UserRole.PEMBINA && payload.id && !actor.ekstra_ids.includes(payload.id)) {
+    throw new Error('Pembina hanya dapat mengatur program khusus yang ditugaskan kepadanya.');
   }
 
   const cleanName = formatEkstraTitleCase(payload.nama_program);
@@ -797,11 +811,37 @@ export async function saveProgramKhusus(
     throw new Error('Jam pelaksanaan Program Khusus wajib diisi.');
   }
 
+  // Cek bentrok jadwal tanggal pertemuan dengan program lain
+  if (payload.meeting_dates && Object.keys(payload.meeting_dates).length > 0) {
+    const allPrograms = await fetchExtracurriculars(actor);
+    for (const prog of allPrograms) {
+      if (payload.id && prog.id === payload.id) continue;
+      if (prog.meeting_dates && typeof prog.meeting_dates === 'object') {
+        for (const [ym, pMap] of Object.entries(prog.meeting_dates)) {
+          const targetPMap = payload.meeting_dates[ym];
+          if (!targetPMap) continue;
+          for (const [, dateStr] of Object.entries(pMap)) {
+            for (const [, targetDateStr] of Object.entries(targetPMap)) {
+              if (dateStr && targetDateStr && dateStr === targetDateStr) {
+                throw new Error(`Bentrok Jadwal: Tanggal ${dateStr} sudah dipilih oleh program "${prog.nama_ekstra}". Silakan pilih tanggal lain agar tidak bentrok.`);
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
   const scheduleDays =
     payload.hari_jadwal_list && payload.hari_jadwal_list.length > 0
       ? payload.hari_jadwal_list
       : [payload.hari_jadwal];
-  const encodedSchedule = encodeProgramSchedule(scheduleDays, payload.target_pertemuan_bulan);
+  const encodedSchedule = encodeProgramSchedule(
+    scheduleDays,
+    payload.target_pertemuan_bulan,
+    payload.meeting_classes,
+    payload.meeting_dates
+  );
 
   const id =
     payload.id ||
@@ -848,6 +888,7 @@ export async function saveProgramKhusus(
     source: 'mantra',
     student_ids: [...payload.siswa_ids],
     meeting_classes: payload.meeting_classes,
+    meeting_dates: payload.meeting_dates,
   };
 
   const exists = store.programs.some((p) => p.id === id);

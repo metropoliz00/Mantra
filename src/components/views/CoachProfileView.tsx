@@ -1,21 +1,24 @@
-import { CheckCircle2, Eye, EyeOff, Save } from 'lucide-react';
-import { FormEvent, useState } from 'react';
+import { AlertTriangle, Calendar, CheckCircle2, Clock, Eye, EyeOff, Save } from 'lucide-react';
+import { FormEvent, useMemo, useState } from 'react';
 import { SignatureUpload } from '@/src/components/ui/SignatureUpload';
 import { SupabaseErrorAlert } from '@/src/components/ui/SupabaseErrorAlert';
 import { hashPassword } from '@/src/lib/crypto';
-import { saveProfile } from '@/src/lib/dataService';
-import { Extracurricular, MantraProfile, UploadResult } from '@/src/types/mantra';
+import { saveProfile, saveProgramKhusus } from '@/src/lib/dataService';
+import { DAY_OPTIONS, DEFAULT_MENGAJI_MEETING_CLASSES, getDefaultBulanTahun, getMonthOptions } from '@/src/lib/schedule';
+import { DayNameId, Extracurricular, MantraProfile, UploadResult } from '@/src/types/mantra';
 
 interface CoachProfileViewProps {
   user: MantraProfile;
   ekstras: Extracurricular[];
   onProfileUpdated: (updated: MantraProfile) => void;
+  onProgramsChanged?: () => Promise<void> | void;
 }
 
 export function CoachProfileView({
   user,
   ekstras,
   onProfileUpdated,
+  onProgramsChanged,
 }: CoachProfileViewProps) {
   const [nama, setNama] = useState(user.nama);
   const [jabatan, setJabatan] = useState(user.jabatan);
@@ -25,6 +28,97 @@ export function CoachProfileView({
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const specialPrograms = useMemo(
+    () => ekstras.filter((e) => e.jenis === 'program_khusus'),
+    [ekstras]
+  );
+  const [activeProgId, setActiveProgId] = useState<string>(specialPrograms[0]?.id ?? '');
+  const activeProg = specialPrograms.find((p) => p.id === activeProgId) ?? specialPrograms[0];
+
+  const monthOptions = useMemo(() => getMonthOptions(), []);
+  const [bulanTahun, setBulanTahun] = useState<string>(getDefaultBulanTahun());
+  const [hariJadwalList, setHariJadwalList] = useState<DayNameId[]>(
+    activeProg?.hari_jadwal_list?.length ? activeProg.hari_jadwal_list : ['Senin', 'Kamis']
+  );
+  const [meetingClasses, setMeetingClasses] = useState<Record<number, string>>(
+    activeProg?.meeting_classes ?? { ...DEFAULT_MENGAJI_MEETING_CLASSES }
+  );
+  const [meetingDatesMap, setMeetingDatesMap] = useState<Record<string, Record<number, string>>>(
+    activeProg?.meeting_dates ?? {}
+  );
+  const [savingSchedule, setSavingSchedule] = useState(false);
+  const [scheduleNotice, setScheduleNotice] = useState<string | null>(null);
+  const [scheduleError, setScheduleError] = useState<string | null>(null);
+
+  useMemo(() => {
+    if (activeProg) {
+      setHariJadwalList(activeProg.hari_jadwal_list?.length ? activeProg.hari_jadwal_list : ['Senin', 'Kamis']);
+      setMeetingClasses(activeProg.meeting_classes ?? { ...DEFAULT_MENGAJI_MEETING_CLASSES });
+      setMeetingDatesMap(activeProg.meeting_dates ?? {});
+    }
+  }, [activeProg?.id]);
+
+  const currentMonthDates = meetingDatesMap[bulanTahun] ?? {};
+  const scheduledCount = Object.keys(currentMonthDates).filter((k) => Boolean(currentMonthDates[Number(k)])).length;
+  const isReached8 = scheduledCount >= 8;
+
+  const toggleDay = (d: DayNameId) => {
+    setHariJadwalList((prev) => {
+      const exists = prev.includes(d);
+      if (exists && prev.length <= 1) return prev;
+      const nextUnsorted = exists ? prev.filter((item) => item !== d) : [...prev, d];
+      return DAY_OPTIONS.filter((day) => nextUnsorted.includes(day));
+    });
+  };
+
+  const handleDateChange = (pNum: number, dateVal: string) => {
+    setMeetingDatesMap((prev) => {
+      const monthMap = prev[bulanTahun] ? { ...prev[bulanTahun] } : {};
+      if (dateVal) {
+        monthMap[pNum] = dateVal;
+      } else {
+        delete monthMap[pNum];
+      }
+      return {
+        ...prev,
+        [bulanTahun]: monthMap,
+      };
+    });
+  };
+
+  const handleSaveSchedule = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!activeProg) return;
+    setScheduleError(null);
+    setScheduleNotice(null);
+    setSavingSchedule(true);
+
+    try {
+      await saveProgramKhusus(user, {
+        id: activeProg.id,
+        nama_program: activeProg.nama_ekstra,
+        kelas: activeProg.kelas,
+        pembina_id: activeProg.pembina_id || user.user_id,
+        hari_jadwal: hariJadwalList[0] || 'Senin',
+        hari_jadwal_list: hariJadwalList,
+        target_pertemuan_bulan: activeProg.target_pertemuan_bulan || 8,
+        jam_pelaksanaan: activeProg.jam_pelaksanaan || '07:00 - 08:00',
+        siswa_ids: activeProg.student_ids ?? [],
+        meeting_classes: meetingClasses,
+        meeting_dates: meetingDatesMap,
+      });
+
+      if (onProgramsChanged) {
+        await onProgramsChanged();
+      }
+      setScheduleNotice(`Pengaturan jadwal dan tanggal pertemuan untuk "${activeProg.nama_ekstra}" berhasil disimpan.`);
+    } catch (err) {
+      setScheduleError(err instanceof Error ? err.message : 'Gagal menyimpan jadwal program.');
+    } finally {
+      setSavingSchedule(false);
+    }
+  };
 
   const handleSignatureUploaded = (result: UploadResult) => {
     setTtdUrl(result.url);
@@ -80,9 +174,177 @@ export function CoachProfileView({
   };
 
   return (
-    <div className="max-w-3xl space-y-5">
+    <div className="max-w-3xl space-y-6">
+      {/* Bagian Pengaturan Jadwal & Tanggal Pertemuan Program Khusus (Mengaji) */}
+      {specialPrograms.length > 0 && (
+        <section className="rounded-xl border border-[#BAE6FD] bg-white p-6 space-y-5 shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#E0F2FE] pb-4">
+            <div>
+              <h2 className="text-base font-semibold text-[#0C4A6E]">
+                Pengaturan Jadwal & Tanggal Pertemuan Program Khusus
+              </h2>
+              <p className="mt-0.5 text-xs text-[#64748B]">
+                Atur sendiri jadwal hari, kelas per pertemuan, dan tanggal spesifik setiap pertemuan. Jadwal yang sudah dipilih tidak dapat diisi oleh pembina lain agar tidak bentrok.
+              </p>
+            </div>
+            {specialPrograms.length > 1 && (
+              <select
+                value={activeProgId}
+                onChange={(e) => setActiveProgId(e.target.value)}
+                className="rounded-lg border border-[#BAE6FD] bg-white px-3 py-1.5 text-xs font-medium text-[#0F172A]"
+              >
+                {specialPrograms.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.nama_ekstra}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+
+          {activeProg && (
+            <form onSubmit={handleSaveSchedule} className="space-y-5">
+              {/* Peringatan 8 Pertemuan */}
+              {isReached8 && (
+                <div className="flex items-center gap-2.5 rounded-lg border border-[#FCD34D] bg-[#FEF3C7] px-4 py-3 text-xs text-[#92400E]">
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-[#D97706]" strokeWidth={2} />
+                  <span>
+                    Peringatan: Target atau batas maksimal 8 pertemuan dalam 1 bulan telah tercapai ({scheduledCount} pertemuan dijadwalkan).
+                  </span>
+                </div>
+              )}
+
+              {/* Pemilihan Bulan & Hari */}
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium text-[#0F172A]">
+                    Bulan Pengaturan Jadwal
+                  </label>
+                  <select
+                    value={bulanTahun}
+                    onChange={(e) => setBulanTahun(e.target.value)}
+                    className="w-full rounded-lg border border-[#BAE6FD] bg-white px-3 py-2 text-sm text-[#0F172A]"
+                  >
+                    {monthOptions.map((m) => (
+                      <option key={m.value} value={m.value}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium text-[#0F172A]">
+                    Hari Pelaksanaan Mingguan
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {DAY_OPTIONS.map((day) => {
+                      const active = hariJadwalList.includes(day);
+                      return (
+                        <button
+                          key={day}
+                          type="button"
+                          onClick={() => toggleDay(day)}
+                          className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
+                            active
+                              ? 'border-[#0284C7] bg-[#0EA5E9] text-white'
+                              : 'border-[#BAE6FD] bg-white text-[#475569] hover:bg-[#F0F9FF]'
+                          }`}
+                        >
+                          {day}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {/* Pengaturan P1 - P8 Kelas & Tanggal */}
+              <div className="rounded-xl border border-[#BAE6FD] bg-[#F8FDFF] p-4 space-y-3">
+                <div>
+                  <h3 className="text-xs font-semibold text-[#0C4A6E]">
+                    Jadwal Pertemuan & Kelas (P1 s.d. P8)
+                  </h3>
+                  <p className="text-[11px] text-[#64748B]">
+                    Tentukan tanggal pasti dan kelas peserta untuk setiap pertemuan di bulan terpilih. Sistem akan menolak jika tanggal bentrok dengan program lain.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {[1, 2, 3, 4, 5, 6, 7, 8].map((pNum) => (
+                    <div
+                      key={pNum}
+                      className="rounded-lg border border-[#BAE6FD] bg-white p-3 space-y-2 shadow-2xs"
+                    >
+                      <div className="flex items-center justify-between text-xs font-semibold text-[#0369A1]">
+                        <span>Pertemuan ke-{pNum}</span>
+                        <span className="text-[11px] text-[#64748B] tabular-nums">
+                          {currentMonthDates[pNum] ? `Terjadwal: ${currentMonthDates[pNum]}` : 'Belum diatur'}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="mb-1 block text-[10px] font-medium text-[#475569]">
+                            Tanggal (YYYY-MM-DD)
+                          </label>
+                          <input
+                            type="date"
+                            value={currentMonthDates[pNum] ?? ''}
+                            onChange={(e) => handleDateChange(pNum, e.target.value)}
+                            className="w-full rounded border border-[#BAE6FD] bg-white px-2 py-1 text-xs text-[#0F172A]"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-[10px] font-medium text-[#475569]">
+                            Kelas Peserta
+                          </label>
+                          <input
+                            type="text"
+                            value={meetingClasses[pNum] ?? (pNum % 2 !== 0 ? '3, 4' : '5, 6')}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setMeetingClasses((prev) => ({
+                                ...prev,
+                                [pNum]: val,
+                              }));
+                            }}
+                            placeholder="3, 4"
+                            className="w-full rounded border border-[#BAE6FD] bg-white px-2 py-1 text-xs text-[#0F172A]"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {scheduleError && <SupabaseErrorAlert message={scheduleError} />}
+
+              {scheduleNotice && (
+                <div className="flex items-center gap-2 rounded-lg border border-[#A7F3D0] bg-[#ECFDF5] px-4 py-3 text-xs text-[#059669]">
+                  <CheckCircle2 className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+                  <span>{scheduleNotice}</span>
+                </div>
+              )}
+
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={savingSchedule}
+                  className="inline-flex items-center gap-2 rounded-lg bg-[#0284C7] px-4 py-2 text-xs font-medium text-white hover:bg-[#0369A1] disabled:opacity-60"
+                >
+                  <Save className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  {savingSchedule ? 'Menyimpan Jadwal...' : 'Simpan Jadwal & Tanggal Pertemuan'}
+                </button>
+              </div>
+            </form>
+          )}
+        </section>
+      )}
+
+      {/* Bagian Profil & TTD Pembina */}
       <form onSubmit={handleSubmit} className="space-y-5">
-        <section className="rounded-xl border border-[#BAE6FD] bg-white p-6 space-y-4">
+        <section className="rounded-xl border border-[#BAE6FD] bg-white p-6 space-y-4 shadow-xs">
           <div>
             <h2 className="text-base font-semibold text-[#0F172A]">Identitas Pembina / Pelatih</h2>
             <p className="mt-0.5 text-xs text-[#64748B]">
@@ -160,7 +422,7 @@ export function CoachProfileView({
           </div>
         </section>
 
-        <section className="rounded-xl border border-[#BAE6FD] bg-white p-6">
+        <section className="rounded-xl border border-[#BAE6FD] bg-white p-6 shadow-xs">
           <SignatureUpload
             userId={user.user_id}
             currentUrl={ttdUrl}

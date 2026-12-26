@@ -49,6 +49,7 @@ export interface Extracurricular {
   source?: 'sagara' | 'mantra';
   student_ids?: string[]; // daftar siswa SAGARA untuk Program Khusus
   meeting_classes?: Record<number, string>; // pertemuanKe (1..8) -> kelas
+  meeting_dates?: Record<string, Record<number, string>>; // bulanTahun (YYYY-MM) -> pertemuanKe -> YYYY-MM-DD
 }
 
 export interface Teacher {

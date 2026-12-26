@@ -146,7 +146,8 @@ export function extractTargetMeetingsPerMonth(raw: unknown): number | undefined 
 export function encodeProgramSchedule(
   days: DayNameId[],
   targetPertemuanBulan?: number,
-  meetingClasses?: Record<number, string>
+  meetingClasses?: Record<number, string>,
+  meetingDates?: Record<string, Record<number, string>>
 ): string {
   const uniqueDays = DAY_OPTIONS.filter((d) => days.includes(d));
   const safeDays = uniqueDays.length > 0 ? uniqueDays : (['Selasa'] as DayNameId[]);
@@ -160,6 +161,17 @@ export function encodeProgramSchedule(
       .map(([k, v]) => `${k}:${v}`)
       .join(';');
     result = `${result}|mc:${serialized}`;
+  }
+  if (meetingDates && Object.keys(meetingDates).length > 0) {
+    const monthEntries = Object.entries(meetingDates)
+      .map(([ym, pMap]) => {
+        const pStr = Object.entries(pMap)
+          .map(([k, v]) => `${k}:${v}`)
+          .join(',');
+        return `${ym}:${pStr}`;
+      })
+      .join(';');
+    result = `${result}|md:${monthEntries}`;
   }
   return result;
 }
@@ -178,6 +190,30 @@ export function extractMeetingClasses(raw: unknown): Record<number, string> | un
     }
   }
   return Object.keys(map).length > 0 ? map : undefined;
+}
+
+export function extractMeetingDates(raw: unknown): Record<string, Record<number, string>> | undefined {
+  const str = String(raw ?? '');
+  const match = str.match(/\|md:([^|]+)/);
+  if (!match) return undefined;
+  const monthGroups = match[1].split(';');
+  const result: Record<string, Record<number, string>> = {};
+  for (const group of monthGroups) {
+    const [ym, pList] = group.split(':');
+    if (!ym || !pList) continue;
+    const pMap: Record<number, string> = {};
+    for (const item of pList.split(',')) {
+      const [kStr, dateStr] = item.split(':');
+      const num = Number(kStr);
+      if (Number.isFinite(num) && dateStr) {
+        pMap[num] = dateStr.trim();
+      }
+    }
+    if (Object.keys(pMap).length > 0) {
+      result[ym.trim()] = pMap;
+    }
+  }
+  return Object.keys(result).length > 0 ? result : undefined;
 }
 
 export function getScheduleDays(input: ScheduleInput): DayNameId[] {

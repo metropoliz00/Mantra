@@ -5,7 +5,9 @@ import {
   formatScheduleDaysLabel,
   getEndOfMonthIndonesianDate,
   getMonthYearLabel,
+  getMeetingClass,
 } from '@/src/lib/schedule';
+import { parseClassScopeInput, studentMatchesAssignedClasses } from '@/src/lib/classScope';
 import {
   AttendanceStatus,
   CoachAttendance,
@@ -773,11 +775,108 @@ export async function downloadStudentAttendancePdf(params: {
     ),
   ]);
 
+  if (ekstra.jenis === 'program_khusus') {
+    for (let mIdx = 0; mIdx < meetings.length; mIdx++) {
+      const m = meetings[mIdx];
+      if (mIdx > 0) doc.addPage();
+
+      const meetingClassLabel = getMeetingClass(ekstra, m.pertemuanKe);
+      const holiday = holidayByDate[m.isoDate];
+
+      const meetingTargetClasses =
+        meetingClassLabel && meetingClassLabel !== 'Semua' && meetingClassLabel !== '-'
+          ? parseClassScopeInput(meetingClassLabel)
+          : [];
+      const meetingStudents =
+        meetingTargetClasses.length > 0
+          ? students.filter((s) => studentMatchesAssignedClasses(s.kelas, meetingTargetClasses))
+          : students;
+      const displayStudents = meetingStudents.length > 0 ? meetingStudents : students;
+
+      let y = drawDocumentHeader(
+        doc,
+        [
+          'DAFTAR HADIR SISWA',
+          `PROGRAM KHUSUS ${ekstra.nama_ekstra} — KELAS ${meetingClassLabel}`,
+          schoolProfile.nama_sekolah,
+        ],
+        schoolProfile
+      );
+
+      doc.setFont('times', 'normal');
+      doc.setFontSize(10.5);
+      doc.text(`Pertemuan Ke : P${m.pertemuanKe} (${m.fullDayLabel})${holiday ? ' [HARI LIBUR]' : ''}`, MARGIN_LEFT, y);
+      doc.text(`Bulan : ${monthLabel}`, PAGE_WIDTH - MARGIN_RIGHT, y, { align: 'right' });
+      y += 6;
+
+      const headRows = [
+        [
+          { content: 'NO', styles: { halign: 'center' as const } },
+          { content: 'NAMA SISWA', styles: { halign: 'center' as const } },
+          { content: 'KELAS', styles: { halign: 'center' as const } },
+          { content: 'KEHADIRAN (H/I/S/A)', styles: { halign: 'center' as const } },
+          { content: 'PARAF / KET', styles: { halign: 'center' as const } },
+        ],
+      ];
+
+      const bodyRows: RowInput[] = displayStudents.map((student, sIdx) => {
+        const att = attendanceLookup[`${student.id}__${m.isoDate}`];
+        const statusText = holiday ? 'LIBUR' : att?.status ?? '-';
+        return [
+          String(sIdx + 1),
+          student.nama,
+          student.kelas,
+          statusText,
+          sIdx % 2 === 0 ? `${sIdx + 1}.` : '',
+        ];
+      });
+
+      if (bodyRows.length === 0) {
+        bodyRows.push(['-', 'Belum ada siswa terdaftar dalam kelas pertemuan ini.', '-', '-', '-']);
+      }
+
+      autoTable(doc, {
+        startY: y,
+        head: headRows,
+        body: bodyRows,
+        theme: 'grid',
+        styles: { font: 'times', fontSize: 10, cellPadding: 2.2, textColor: [0, 0, 0] },
+        headStyles: { fillColor: [240, 240, 240], textColor: [0, 0, 0], fontStyle: 'bold', halign: 'center' },
+        columnStyles: {
+          0: { cellWidth: 12, halign: 'center' },
+          1: { cellWidth: 80 },
+          2: { cellWidth: 20, halign: 'center' },
+          3: { cellWidth: 35, halign: 'center', fontStyle: 'bold' },
+          4: { cellWidth: 33, halign: 'center' },
+        },
+      });
+
+      const finalY = getLastTableFinalY(doc, y + 30);
+      drawOfficialSignatureFooter(doc, finalY + 8, {
+        schoolProfile,
+        headmasterImg,
+        coachImgs,
+        coachProfile,
+        coachProfiles,
+        fallbackCoachLabel: 'Pembina Program',
+        bulanTahun,
+        showTtdPng,
+      });
+    }
+
+    const classSuffix = buildKelasFileSuffix(kelasLabel, ekstra.kelas);
+    const fileName = `Absen_Siswa_${getActivityFilePrefix(ekstra)}${sanitizeFileSegment(
+      ekstra.nama_ekstra
+    )}${classSuffix}_${sanitizeFileSegment(monthLabel)}.pdf`;
+    doc.save(fileName);
+    return fileName;
+  }
+
   let y = drawDocumentHeader(
     doc,
     [
       'DAFTAR HADIR SISWA',
-      `${ekstra.jenis === 'program_khusus' ? 'PROGRAM KHUSUS' : 'EKSTRAKULIKULER'} ${ekstra.nama_ekstra} KELAS ${activeKelas}`,
+      `EKSTRAKURIKULER ${ekstra.nama_ekstra} KELAS ${activeKelas}`,
       schoolProfile.nama_sekolah,
     ],
     schoolProfile
@@ -979,8 +1078,7 @@ export async function downloadStudentAttendancePdf(params: {
     coachImgs,
     coachProfile,
     coachProfiles,
-    fallbackCoachLabel:
-      ekstra.jenis === 'program_khusus' ? 'Pembina Program' : 'Pembina Ekstrakurikuler',
+    fallbackCoachLabel: 'Pembina Ekstrakurikuler',
     bulanTahun,
     showTtdPng,
   });

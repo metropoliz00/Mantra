@@ -678,6 +678,7 @@ export default function App() {
             updateSessionWorkspace({ user: updated });
             setProfiles((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
           }}
+          onProgramsChanged={handleProgramsChanged}
         />
       )}
     </AppShell>

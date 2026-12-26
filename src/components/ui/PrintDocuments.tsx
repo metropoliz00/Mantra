@@ -15,7 +15,9 @@ import {
   formatScheduleDaysLabel,
   getEndOfMonthIndonesianDate,
   getMonthYearLabel,
+  getMeetingClass,
 } from '@/src/lib/schedule';
+import { parseClassScopeInput, studentMatchesAssignedClasses } from '@/src/lib/classScope';
 
 interface SignatureBlockProps {
   schoolProfile: SchoolProfile;
@@ -700,8 +702,12 @@ export function StudentAttendancePrintDoc({
   }, [layoutSignature, pages, students]);
 
   useEffect(() => {
-    onPageCountChange?.(pages.length);
-  }, [pages.length, onPageCountChange]);
+    if (ekstra.jenis === 'program_khusus') {
+      onPageCountChange?.(Math.max(1, meetings.length));
+    } else {
+      onPageCountChange?.(pages.length);
+    }
+  }, [ekstra.jenis, meetings.length, pages.length, onPageCountChange]);
 
   const studentTotals = useMemo(() => {
     return students.map((student) => {
@@ -784,6 +790,118 @@ export function StudentAttendancePrintDoc({
       </tr>
     </thead>
   );
+
+  if (ekstra.jenis === 'program_khusus') {
+    return (
+      <div ref={containerRef}>
+        {meetings.map((m, mIdx) => {
+          const isLastMeeting = mIdx === meetings.length - 1;
+          const meetingClassLabel = getMeetingClass(ekstra, m.pertemuanKe);
+          const holiday = holidayByDate[m.isoDate];
+
+          const meetingTargetClasses =
+            meetingClassLabel && meetingClassLabel !== 'Semua' && meetingClassLabel !== '-'
+              ? parseClassScopeInput(meetingClassLabel)
+              : [];
+          const meetingStudents =
+            meetingTargetClasses.length > 0
+              ? students.filter((s) => studentMatchesAssignedClasses(s.kelas, meetingTargetClasses))
+              : students;
+          const displayStudents = meetingStudents.length > 0 ? meetingStudents : students;
+
+          return (
+            <div
+              key={`prog-meeting-${m.pertemuanKe}-${m.isoDate}`}
+              data-a4-sheet={mIdx}
+              className={`a4-document ${!isLastMeeting ? 'a4-page-break' : ''}`}
+            >
+              <div data-a4-first-top="true">
+                <div className="mb-4 text-center leading-snug tracking-wide">
+                  <div className="text-[13pt] font-bold uppercase">DAFTAR HADIR SISWA</div>
+                  <div className="text-[13pt] font-bold uppercase">
+                    PROGRAM KHUSUS {ekstra.nama_ekstra} — KELAS {meetingClassLabel}
+                  </div>
+                  <div className="text-[13pt] font-bold uppercase">{schoolProfile.nama_sekolah}</div>
+                  {periodeLine && (
+                    <div className="mt-0.5 text-[10.5pt] font-bold">{periodeLine}</div>
+                  )}
+                </div>
+
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-[10.5pt]">
+                  <div>
+                    Pertemuan Ke : <span className="font-bold">P{m.pertemuanKe} ({m.fullDayLabel})</span>
+                    {holiday && (
+                      <span className="ml-2 text-xs font-bold text-[#DC2626]">
+                        (Hari Libur: {holiday.keterangan})
+                      </span>
+                    )}
+                  </div>
+                  {ekstra.jam_pelaksanaan && (
+                    <div>
+                      Jam : <span className="font-bold tabular-nums">{ekstra.jam_pelaksanaan}</span>
+                    </div>
+                  )}
+                  <div>
+                    Bulan : <span className="font-bold">{monthLabel}</span>
+                  </div>
+                </div>
+              </div>
+
+              <table className="a4-table text-[10pt]">
+                <thead>
+                  <tr>
+                    <th className="w-10 text-center font-bold">NO</th>
+                    <th className="text-center font-bold">NAMA SISWA</th>
+                    <th className="w-20 text-center font-bold">KELAS</th>
+                    <th className="w-28 text-center font-bold">KEHADIRAN (H/I/S/A)</th>
+                    <th className="w-36 text-center font-bold">PARAF / KET</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {displayStudents.map((student, sIdx) => {
+                    const att = attendanceLookup[`${student.id}__${m.isoDate}`];
+                    const statusText = holiday ? 'LIBUR' : att?.status ?? '-';
+                    return (
+                      <tr key={student.id}>
+                        <td className="text-center font-medium tabular-nums">{sIdx + 1}</td>
+                        <td className="font-medium px-2">{student.nama}</td>
+                        <td className="text-center tabular-nums">{student.kelas}</td>
+                        <td className="text-center font-bold tracking-wider tabular-nums">
+                          {statusText}
+                        </td>
+                        <td className="text-center text-xs text-[#64748B]">
+                          {sIdx % 2 === 0 ? `${sIdx + 1}.` : ''}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {displayStudents.length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="px-6 py-10 text-center text-sm text-[#64748B]">
+                        Belum ada siswa terdaftar dalam kelas pertemuan ini.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+
+              <div className="mt-8">
+                <OfficialSignatureFooter
+                  schoolProfile={schoolProfile}
+                  headmasterProfile={headmasterProfile}
+                  coachProfile={coachProfile}
+                  coachProfiles={coachProfiles}
+                  fallbackCoachLabel="Pembina Program"
+                  bulanTahun={bulanTahun}
+                  showTtdPng={showTtdPng}
+                />
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
 
   return (
     <div ref={containerRef}>
