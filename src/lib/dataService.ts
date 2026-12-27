@@ -9,6 +9,7 @@ import {
   encodeProgramSchedule,
   extractMeetingClasses,
   extractMeetingDates,
+  extractMeetingDays,
   extractScheduleDays,
   extractTargetMeetingsPerMonth,
 } from '@/src/lib/schedule';
@@ -678,6 +679,21 @@ function mapProgramKhususRow(item: unknown): Extracurricular {
     }
   }
 
+  let meetingDays = extractMeetingDays(rawSchedule);
+  if (!meetingDays && row.meeting_days && typeof row.meeting_days === 'object') {
+    const rawDayMap = row.meeting_days as Record<string, unknown>;
+    const parsedDayMap: Record<number, DayNameId> = {};
+    for (const [k, v] of Object.entries(rawDayMap)) {
+      const numKey = Number(k);
+      if (Number.isFinite(numKey) && typeof v === 'string') {
+        parsedDayMap[numKey] = extractScheduleDays(v)[0];
+      }
+    }
+    if (Object.keys(parsedDayMap).length > 0) {
+      meetingDays = parsedDayMap;
+    }
+  }
+
   let meetingDates = extractMeetingDates(rawSchedule);
   if (!meetingDates && row.meeting_dates && typeof row.meeting_dates === 'object') {
     const rawMdMap = row.meeting_dates as Record<string, Record<number, string>>;
@@ -705,6 +721,7 @@ function mapProgramKhususRow(item: unknown): Extracurricular {
       ? row.siswa_ids.map((id) => String(id)).filter(Boolean)
       : [],
     meeting_classes: meetingClasses,
+    meeting_days: meetingDays,
     meeting_dates: meetingDates,
   };
 }
@@ -792,6 +809,7 @@ export async function saveProgramKhusus(
     jam_pelaksanaan: string;
     siswa_ids: string[];
     meeting_classes?: Record<number, string>;
+    meeting_days?: Record<number, DayNameId>;
     meeting_dates?: Record<string, Record<number, string>>;
   }
 ): Promise<Extracurricular> {
@@ -840,7 +858,8 @@ export async function saveProgramKhusus(
     scheduleDays,
     payload.target_pertemuan_bulan,
     payload.meeting_classes,
-    payload.meeting_dates
+    payload.meeting_dates,
+    payload.meeting_days
   );
 
   const id =
@@ -888,6 +907,7 @@ export async function saveProgramKhusus(
     source: 'mantra',
     student_ids: [...payload.siswa_ids],
     meeting_classes: payload.meeting_classes,
+    meeting_days: payload.meeting_days,
     meeting_dates: payload.meeting_dates,
   };
 
@@ -1601,7 +1621,8 @@ export async function fetchJournals(
   user: MantraProfile,
   bulanTahun: string | string[],
   ekstraId?: string,
-  pembinaId?: string
+  pembinaId?: string,
+  options?: { allowSharedEkstra?: boolean; pembinaIds?: string[] }
 ): Promise<JournalEntry[]> {
   const allowedIds = getAllowedEkstraIds(user);
   if (ekstraId) assertEkstraAccess(user, ekstraId);
@@ -1610,8 +1631,15 @@ export async function fetchJournals(
   const bulanList = Array.isArray(bulanTahun) ? bulanTahun.filter(Boolean) : [bulanTahun];
   if (bulanList.length === 0) return [];
 
+  const allowShared = Boolean(options?.allowSharedEkstra && ekstraId);
+  const filterPembinaIds =
+    options?.pembinaIds && options.pembinaIds.length > 0 ? options.pembinaIds : undefined;
   const targetPembinaId =
-    user.role === UserRole.PEMBINA ? user.user_id : pembinaId || undefined;
+    user.role === UserRole.PEMBINA && !allowShared
+      ? user.user_id
+      : filterPembinaIds
+        ? undefined
+        : pembinaId || undefined;
 
   if (isSupabaseConfigured && supabase) {
     let query = supabase
@@ -1631,7 +1659,9 @@ export async function fetchJournals(
       query = query.in('ekstra_id', allowedIds);
     }
 
-    if (targetPembinaId) {
+    if (filterPembinaIds) {
+      query = query.in('pembina_id', filterPembinaIds);
+    } else if (targetPembinaId) {
       query = query.eq('pembina_id', targetPembinaId);
     }
 
@@ -1644,11 +1674,13 @@ export async function fetchJournals(
 
   const store = await getFallbackStore();
   const bulanSet = new Set(bulanList);
+  const pembinaIdSet = filterPembinaIds ? new Set(filterPembinaIds) : null;
   return store.journals
     .filter((j) => {
       if (!bulanSet.has(j.bulan_tahun)) return false;
       if (ekstraId && j.ekstra_id !== ekstraId) return false;
       if (!ekstraId && allowedIds !== null && !allowedIds.includes(j.ekstra_id)) return false;
+      if (pembinaIdSet && !pembinaIdSet.has(j.pembina_id)) return false;
       if (targetPembinaId && j.pembina_id !== targetPembinaId) return false;
       return true;
     })
@@ -1667,28 +1699,83 @@ export async function upsertJournal(
 
   const safePayload = {
     ...payload,
-    pembina_id: user.role === UserRole.PEMBINA ? user.user_id : payload.pembina_id,
+    pembina_id:
+      user.role === UserRole.PEMBINA && !payload.id ? user.user_id : payload.pembina_id,
+  };
+
+  const markAttendanceFromJournal = async (entry: JournalEntry) => {
+    try {
+      const targetPembinaId =
+        user.role === UserRole.PEMBINA ? user.user_id : entry.pembina_id;
+      await upsertCoachAttendanceBatch(user, [
+        {
+          ekstra_id: entry.ekstra_id,
+          pembina_id: targetPembinaId,
+          tanggal: entry.tanggal,
+          bulan_tahun: entry.bulan_tahun,
+          status_hadir: true,
+        },
+      ]);
+    } catch (err) {
+      console.warn('Gagal menyinkronkan absen otomatis dari jurnal:', err);
+    }
   };
 
   if (isSupabaseConfigured && supabase) {
-    const { id: _ignoredId, ...fields } = safePayload;
+    const { id: existingId, ...fields } = safePayload;
+    if (existingId) {
+      const { data, error } = await supabase
+        .from(MANTRA_TABLES.jurnal)
+        .update({
+          kelas: fields.kelas,
+          bulan_tahun: fields.bulan_tahun,
+          pertemuan_ke: fields.pertemuan_ke,
+          tanggal: fields.tanggal,
+          hari_bulan_label: fields.hari_bulan_label,
+          uraian: fields.uraian,
+          jumlah_hadir: fields.jumlah_hadir,
+          keterangan: fields.keterangan,
+          foto_url: fields.foto_url,
+          is_tambahan: fields.is_tambahan,
+        })
+        .eq('id', existingId)
+        .eq('ekstra_id', fields.ekstra_id)
+        .select('*')
+        .maybeSingle();
+      if (error) {
+        throw new Error(`Gagal memperbarui jurnal kegiatan: ${error.message}`);
+      }
+      if (data) {
+        const saved = data as JournalEntry;
+        await markAttendanceFromJournal(saved);
+        return saved;
+      }
+    }
+
+    const insertFields = {
+      ...fields,
+      pembina_id: user.role === UserRole.PEMBINA ? user.user_id : fields.pembina_id,
+    };
     const { data, error } = await supabase
       .from(MANTRA_TABLES.jurnal)
-      .upsert(fields, { onConflict: 'ekstra_id,pembina_id,tanggal' })
+      .upsert(insertFields, { onConflict: 'ekstra_id,pembina_id,tanggal' })
       .select('*')
       .single();
     if (error) {
       throw new Error(`Gagal menyimpan jurnal kegiatan: ${error.message}`);
     }
-    return data as JournalEntry;
+    const saved = data as JournalEntry;
+    await markAttendanceFromJournal(saved);
+    return saved;
   }
 
   const store = await getFallbackStore();
-  const existingIdx = store.journals.findIndex(
-    (j) =>
-      j.ekstra_id === safePayload.ekstra_id &&
-      j.pembina_id === safePayload.pembina_id &&
-      j.tanggal === safePayload.tanggal
+  const existingIdx = store.journals.findIndex((j) =>
+    safePayload.id
+      ? j.id === safePayload.id
+      : j.ekstra_id === safePayload.ekstra_id &&
+        j.pembina_id === safePayload.pembina_id &&
+        j.tanggal === safePayload.tanggal
   );
   let saved: JournalEntry;
   const nextList = [...store.journals];
@@ -1698,11 +1785,13 @@ export async function upsertJournal(
       ...nextList[existingIdx],
       ...safePayload,
       id: nextList[existingIdx].id,
+      pembina_id: nextList[existingIdx].pembina_id,
     };
     nextList[existingIdx] = saved;
   } else {
     saved = {
       ...safePayload,
+      pembina_id: user.role === UserRole.PEMBINA ? user.user_id : safePayload.pembina_id,
       id: `jr-${Date.now()}`,
       created_at: new Date().toISOString(),
     };
@@ -1710,6 +1799,7 @@ export async function upsertJournal(
   }
 
   persistFallbackStore({ ...store, journals: nextList });
+  await markAttendanceFromJournal(saved);
   return saved;
 }
 

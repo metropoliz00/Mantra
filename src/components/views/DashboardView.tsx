@@ -1,5 +1,5 @@
 import { ArrowRight, BookOpen, CalendarCheck, UserCheck } from 'lucide-react';
-import { getAssignedClassesForCoach } from '@/src/lib/classScope';
+import { formatAssignedCoachesSummary, getCoachRoleTitle } from '@/src/lib/classScope';
 import {
   formatScheduleDaysLabel,
   getMonthOptions,
@@ -198,17 +198,11 @@ export function DashboardView({
                 const assignedCoaches = profiles.filter(
                   (p) => p.ekstra_ids.includes(ekstra.id) && p.role === UserRole.PEMBINA
                 );
+                const roleTitle = getCoachRoleTitle(ekstra.jenis);
                 const coachSummary =
                   assignedCoaches.length > 0
-                    ? assignedCoaches
-                        .map((c) => {
-                          const cls = getAssignedClassesForCoach(c, ekstra.id);
-                          return cls.length > 0
-                            ? `${c.nama} (${cls.join(', ')})`
-                            : c.nama;
-                        })
-                        .join(' · ')
-                    : 'Belum ada pembina';
+                    ? formatAssignedCoachesSummary(assignedCoaches, ekstra.id, { roleTitle })
+                    : `Belum ada ${roleTitle.toLowerCase()}`;
 
                 return (
                   <tr key={ekstra.id} className="transition-colors hover:bg-[#F0F9FF]/60">

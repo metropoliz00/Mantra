@@ -1,6 +1,8 @@
 {
-  "name": "MANTRA",
+  "name": "MANTRA V1",
   "description": "Manajemen Aktivitas Ekstrakulikuler terintegrasi Supabase SAGARA dengan absen otomatis berdasarkan jadwal hari, jurnal wajib foto WebP, TTD PNG transparan, dan cetak resmi A4.",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

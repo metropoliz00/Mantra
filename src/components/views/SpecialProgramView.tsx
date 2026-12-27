@@ -21,7 +21,7 @@ import {
 import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { SupabaseErrorAlert } from '@/src/components/ui/SupabaseErrorAlert';
 import {
-  getAssignedClassesForCoach,
+  formatAssignedCoachesSummary,
   parseClassScopeInput,
   studentMatchesAssignedClasses,
 } from '@/src/lib/classScope';
@@ -35,7 +35,10 @@ import {
 import {
   DAY_OPTIONS,
   DEFAULT_MENGAJI_MEETING_CLASSES,
+  DEFAULT_MENGAJI_MEETING_DAYS,
   formatScheduleDaysLabel,
+  getMeetingClass,
+  getMeetingDay,
   getScheduleDays,
 } from '@/src/lib/schedule';
 import {
@@ -58,6 +61,11 @@ interface SpecialProgramViewProps {
   onProfilesChanged: () => Promise<void> | void;
 }
 
+interface MeetingRowDraft {
+  day: DayNameId;
+  kelas: string; // "Semua" atau "3, 4"
+}
+
 interface ProgramFormState {
   id?: string;
   nama_program: string;
@@ -68,7 +76,96 @@ interface ProgramFormState {
   jam_pelaksanaan: string;
   pembina_id: string;
   siswa_ids: string[];
+  meeting_rows: MeetingRowDraft[];
+  meeting_dates?: Record<string, Record<number, string>>;
+}
+
+function buildMengajiMeetingRows(): MeetingRowDraft[] {
+  return [1, 2, 3, 4, 5, 6, 7, 8].map((pNum) => ({
+    day: DEFAULT_MENGAJI_MEETING_DAYS[pNum] ?? (pNum % 2 !== 0 ? 'Selasa' : 'Kamis'),
+    kelas: DEFAULT_MENGAJI_MEETING_CLASSES[pNum] ?? (pNum % 2 !== 0 ? '3, 4' : '5, 6'),
+  }));
+}
+
+function buildDefaultMeetingRows(
+  count: number,
+  days: DayNameId[],
+  fallbackKelas: string
+): MeetingRowDraft[] {
+  const safeDays = days.length > 0 ? days : (['Selasa'] as DayNameId[]);
+  return Array.from({ length: count }, (_, idx) => ({
+    day: safeDays[idx % safeDays.length],
+    kelas: fallbackKelas || 'Semua',
+  }));
+}
+
+function deriveSummaryFromRows(rows: MeetingRowDraft[]): {
+  hari_jadwal_list: DayNameId[];
+  kelas: string;
+  kelasMode: 'all' | 'single' | 'multi';
+  meeting_days: Record<number, DayNameId>;
   meeting_classes: Record<number, string>;
+} {
+  const daySet = new Set<DayNameId>();
+  const classSet = new Set<string>();
+  let hasAll = false;
+  const meeting_days: Record<number, DayNameId> = {};
+  const meeting_classes: Record<number, string> = {};
+
+  rows.forEach((row, idx) => {
+    const pNum = idx + 1;
+    daySet.add(row.day);
+    meeting_days[pNum] = row.day;
+    const cleanKelas = row.kelas.trim();
+    meeting_classes[pNum] = cleanKelas || 'Semua';
+    if (!cleanKelas || cleanKelas.toLowerCase() === 'semua') {
+      hasAll = true;
+    } else {
+      parseClassScopeInput(cleanKelas).forEach((c) => classSet.add(c));
+    }
+  });
+
+  const hari_jadwal_list = DAY_OPTIONS.filter((d) => daySet.has(d));
+  const sortedClasses = Array.from(classSet).sort((a, b) =>
+    a.localeCompare(b, 'id', { numeric: true })
+  );
+  if (hasAll || sortedClasses.length === 0) {
+    return {
+      hari_jadwal_list: hari_jadwal_list.length > 0 ? hari_jadwal_list : ['Selasa'],
+      kelas: 'Semua',
+      kelasMode: 'all',
+      meeting_days,
+      meeting_classes,
+    };
+  }
+  return {
+    hari_jadwal_list: hari_jadwal_list.length > 0 ? hari_jadwal_list : ['Selasa'],
+    kelas: sortedClasses.join(', '),
+    kelasMode: sortedClasses.length > 1 ? 'multi' : 'single',
+    meeting_days,
+    meeting_classes,
+  };
+}
+
+function formatDayShort(day: DayNameId): string {
+  switch (day) {
+    case 'Senin':
+      return 'Sen';
+    case 'Selasa':
+      return 'Sel';
+    case 'Rabu':
+      return 'Rab';
+    case 'Kamis':
+      return 'Kam';
+    case 'Jumat':
+      return 'Jum';
+    case 'Sabtu':
+      return 'Sab';
+    case 'Minggu':
+      return 'Min';
+    default:
+      return day;
+  }
 }
 
 interface ProgramCoachModalState {
@@ -159,18 +256,22 @@ export function SpecialProgramView({
 
   const classDropdownOptions = useMemo(() => {
     const base = uniqueClasses.length > 0 ? [...uniqueClasses] : ['1', '2', '3', '4', '5', '6'];
-    if (modal?.kelas && modal.kelas !== 'Semua' && modal.kelas !== '-') {
-      parseClassScopeInput(modal.kelas).forEach((cls) => {
-        if (!base.includes(cls)) base.push(cls);
+    if (modal) {
+      if (modal.kelas && modal.kelas !== 'Semua' && modal.kelas !== '-') {
+        parseClassScopeInput(modal.kelas).forEach((cls) => {
+          if (!base.includes(cls)) base.push(cls);
+        });
+      }
+      modal.meeting_rows.forEach((row) => {
+        if (row.kelas && row.kelas !== 'Semua' && row.kelas !== '-') {
+          parseClassScopeInput(row.kelas).forEach((cls) => {
+            if (!base.includes(cls)) base.push(cls);
+          });
+        }
       });
     }
-    return base;
-  }, [uniqueClasses, modal?.kelas]);
-
-  const selectedModalClasses = useMemo(() => {
-    if (!modal || modal.kelas === 'Semua') return [];
-    return parseClassScopeInput(modal.kelas);
-  }, [modal]);
+    return base.sort((a, b) => a.localeCompare(b, 'id', { numeric: true }));
+  }, [uniqueClasses, modal]);
 
   const filteredStudents = useMemo(() => {
     let baseList = students;
@@ -196,107 +297,171 @@ export function SpecialProgramView({
     setModalError(null);
     setStudentSearch('');
     setFilterOnlyTargetClass(false);
+    const defaultRows = buildDefaultMeetingRows(
+      4,
+      ['Selasa', 'Kamis'],
+      classDropdownOptions[0] ?? 'Semua'
+    );
+    const summary = deriveSummaryFromRows(defaultRows);
     setModal({
       nama_program: '',
-      kelas: '3, 4, 5, 6',
-      kelasMode: 'multi',
-      hari_jadwal_list: ['Selasa', 'Kamis'],
-      target_pertemuan_bulan: 8,
+      kelas: summary.kelas,
+      kelasMode: summary.kelasMode,
+      hari_jadwal_list: summary.hari_jadwal_list,
+      target_pertemuan_bulan: defaultRows.length,
       jam_pelaksanaan: '',
       pembina_id: '',
       siswa_ids: [],
-      meeting_classes: { ...DEFAULT_MENGAJI_MEETING_CLASSES },
+      meeting_rows: defaultRows,
+      meeting_dates: {},
     });
   };
 
   const openEditModal = (program: Extracurricular) => {
     setModalError(null);
     setStudentSearch('');
-    const targetKelas = program.kelas || 'Semua';
-    const parsedClasses = targetKelas === 'Semua' ? [] : parseClassScopeInput(targetKelas);
-    const kelasMode: 'all' | 'single' | 'multi' =
-      targetKelas === 'Semua' ? 'all' : parsedClasses.length > 1 ? 'multi' : 'single';
+    const days = getScheduleDays(program);
+    const classKeys = Object.keys(program.meeting_classes ?? {})
+      .map(Number)
+      .filter((n) => Number.isFinite(n) && n > 0);
+    const dayKeys = Object.keys(program.meeting_days ?? {})
+      .map(Number)
+      .filter((n) => Number.isFinite(n) && n > 0);
+    const maxKey = Math.max(0, ...classKeys, ...dayKeys);
+    const count =
+      program.target_pertemuan_bulan && program.target_pertemuan_bulan > 0
+        ? Math.max(program.target_pertemuan_bulan, maxKey)
+        : maxKey > 0
+          ? maxKey
+          : 4;
+
+    const meetingRows: MeetingRowDraft[] = Array.from({ length: count }, (_, idx) => {
+      const pNum = idx + 1;
+      return {
+        day: program.meeting_days?.[pNum] ?? days[idx % days.length] ?? 'Selasa',
+        kelas:
+          program.meeting_classes?.[pNum] ??
+          (program.target_pertemuan_bulan === 8 && DEFAULT_MENGAJI_MEETING_CLASSES[pNum]
+            ? DEFAULT_MENGAJI_MEETING_CLASSES[pNum]
+            : program.kelas || 'Semua'),
+      };
+    });
+
+    const summary = deriveSummaryFromRows(meetingRows);
+    const parsedClasses = summary.kelas === 'Semua' ? [] : parseClassScopeInput(summary.kelas);
     const hasSpecificClass =
-      targetKelas !== 'Semua' && parsedClasses.some((c) => uniqueClasses.includes(c));
+      summary.kelas !== 'Semua' && parsedClasses.some((c) => uniqueClasses.includes(c));
     setFilterOnlyTargetClass(hasSpecificClass);
     setModal({
       id: program.id,
       nama_program: program.nama_ekstra,
-      kelas: targetKelas,
-      kelasMode,
-      hari_jadwal_list: getScheduleDays(program),
-      target_pertemuan_bulan: program.target_pertemuan_bulan,
+      kelas: summary.kelas,
+      kelasMode: summary.kelasMode,
+      hari_jadwal_list: summary.hari_jadwal_list,
+      target_pertemuan_bulan: meetingRows.length,
       jam_pelaksanaan: program.jam_pelaksanaan ?? '',
       pembina_id: program.pembina_id ?? '',
       siswa_ids: [...(program.student_ids ?? [])],
-      meeting_classes: program.meeting_classes
-        ? { ...program.meeting_classes }
-        : program.target_pertemuan_bulan === 8
-          ? { ...DEFAULT_MENGAJI_MEETING_CLASSES }
-          : {},
+      meeting_rows: meetingRows,
+      meeting_dates: program.meeting_dates ? { ...program.meeting_dates } : {},
     });
   };
 
-  const handleTargetKelasSelectChange = (nextValue: string) => {
-    if (nextValue === 'Semua') {
-      setFilterOnlyTargetClass(false);
-      setModal((prev) => (prev ? { ...prev, kelas: 'Semua', kelasMode: 'all' } : prev));
-      return;
-    }
-    if (nextValue === '__MULTI__') {
-      setFilterOnlyTargetClass(true);
-      setModal((prev) => {
-        if (!prev) return prev;
-        const current = prev.kelas === 'Semua' ? [] : parseClassScopeInput(prev.kelas);
-        const fallback =
-          current.length > 0
-            ? current
-            : classDropdownOptions.slice(0, Math.min(2, classDropdownOptions.length));
+  const applyMeetingRowsUpdate = (
+    prev: ProgramFormState,
+    nextRows: MeetingRowDraft[]
+  ): ProgramFormState => {
+    const summary = deriveSummaryFromRows(nextRows);
+    return {
+      ...prev,
+      meeting_rows: nextRows,
+      target_pertemuan_bulan: nextRows.length,
+      hari_jadwal_list: summary.hari_jadwal_list,
+      kelas: summary.kelas,
+      kelasMode: summary.kelasMode,
+    };
+  };
+
+  const updateMeetingRowDay = (rowIdx: number, day: DayNameId) => {
+    setModal((prev) => {
+      if (!prev) return prev;
+      const nextRows = prev.meeting_rows.map((r, i) => (i === rowIdx ? { ...r, day } : r));
+      return applyMeetingRowsUpdate(prev, nextRows);
+    });
+  };
+
+  const toggleMeetingRowClass = (rowIdx: number, clsName: string) => {
+    setModal((prev) => {
+      if (!prev) return prev;
+      const nextRows = prev.meeting_rows.map((r, i) => {
+        if (i !== rowIdx) return r;
+        if (clsName === 'Semua') {
+          return { ...r, kelas: 'Semua' };
+        }
+        const current =
+          !r.kelas || r.kelas.toLowerCase() === 'semua'
+            ? []
+            : parseClassScopeInput(r.kelas);
+        const exists = current.some((c) => c.toUpperCase() === clsName.toUpperCase());
+        const nextList = exists
+          ? current.filter((c) => c.toUpperCase() !== clsName.toUpperCase())
+          : [...current, clsName];
+        nextList.sort((a, b) => a.localeCompare(b, 'id', { numeric: true }));
         return {
-          ...prev,
-          kelasMode: 'multi',
-          kelas: fallback.join(', ') || '1, 2',
+          ...r,
+          kelas: nextList.length > 0 ? nextList.join(', ') : '',
         };
       });
-      return;
-    }
-    setFilterOnlyTargetClass(true);
-    setModal((prev) => (prev ? { ...prev, kelas: nextValue, kelasMode: 'single' } : prev));
-  };
-
-  const toggleMultiClass = (clsName: string) => {
-    setFilterOnlyTargetClass(true);
-    setModal((prev) => {
-      if (!prev) return prev;
-      const current = prev.kelas === 'Semua' ? [] : parseClassScopeInput(prev.kelas);
-      const exists = current.some((c) => c.toUpperCase() === clsName.toUpperCase());
-      const nextList = exists
-        ? current.filter((c) => c.toUpperCase() !== clsName.toUpperCase())
-        : [...current, clsName];
-      nextList.sort((a, b) => a.localeCompare(b, 'id', { numeric: true }));
-      return {
-        ...prev,
-        kelasMode: 'multi',
-        kelas: nextList.join(', '),
-      };
+      return applyMeetingRowsUpdate(prev, nextRows);
     });
   };
 
-  const toggleScheduleDay = (day: DayNameId) => {
+  const addMeetingRow = () => {
     setModal((prev) => {
       if (!prev) return prev;
-      const exists = prev.hari_jadwal_list.includes(day);
-      if (exists && prev.hari_jadwal_list.length <= 1) {
-        return prev;
-      }
-      const nextUnsorted = exists
-        ? prev.hari_jadwal_list.filter((d) => d !== day)
-        : [...prev.hari_jadwal_list, day];
-      const nextList = DAY_OPTIONS.filter((d) => nextUnsorted.includes(d));
-      return {
-        ...prev,
-        hari_jadwal_list: nextList.length > 0 ? nextList : [day],
+      const last = prev.meeting_rows[prev.meeting_rows.length - 1];
+      const nextDay: DayNameId =
+        prev.meeting_rows.length >= 2
+          ? prev.meeting_rows[prev.meeting_rows.length - 2].day
+          : last?.day === 'Selasa'
+            ? 'Kamis'
+            : last?.day === 'Senin'
+              ? 'Kamis'
+              : 'Selasa';
+      const nextRow: MeetingRowDraft = {
+        day: nextDay,
+        kelas: last?.kelas || classDropdownOptions[0] || 'Semua',
       };
+      return applyMeetingRowsUpdate(prev, [...prev.meeting_rows, nextRow]);
+    });
+  };
+
+  const removeMeetingRow = (rowIdx: number) => {
+    setModal((prev) => {
+      if (!prev || prev.meeting_rows.length <= 1) return prev;
+      const nextRows = prev.meeting_rows.filter((_, i) => i !== rowIdx);
+      return applyMeetingRowsUpdate(prev, nextRows);
+    });
+  };
+
+  const setMeetingRowCountPreset = (count: number) => {
+    setModal((prev) => {
+      if (!prev) return prev;
+      if (count <= prev.meeting_rows.length) {
+        return applyMeetingRowsUpdate(prev, prev.meeting_rows.slice(0, count));
+      }
+      const nextRows = [...prev.meeting_rows];
+      while (nextRows.length < count) {
+        const refRow =
+          nextRows.length >= 2
+            ? nextRows[nextRows.length - 2]
+            : nextRows[nextRows.length - 1];
+        nextRows.push({
+          day: refRow?.day ?? 'Selasa',
+          kelas: refRow?.kelas || 'Semua',
+        });
+      }
+      return applyMeetingRowsUpdate(prev, nextRows);
     });
   };
 
@@ -304,20 +469,8 @@ export function SpecialProgramView({
     setFilterOnlyTargetClass(true);
     setModal((prev) => {
       if (!prev) return prev;
-      const current = prev.kelas === 'Semua' ? [] : parseClassScopeInput(prev.kelas);
-      const defaultMulti =
-        current.length >= 2
-          ? current
-          : classDropdownOptions.slice(0, Math.min(3, classDropdownOptions.length));
-      return {
-        ...prev,
-        kelasMode: 'multi',
-        kelas: defaultMulti.join(', ') || '1, 2, 3',
-        hari_jadwal_list:
-          prev.hari_jadwal_list.length >= 2 ? prev.hari_jadwal_list : ['Selasa', 'Kamis'],
-        target_pertemuan_bulan: 8,
-        meeting_classes: { ...DEFAULT_MENGAJI_MEETING_CLASSES },
-      };
+      const rows = buildMengajiMeetingRows();
+      return applyMeetingRowsUpdate(prev, rows);
     });
   };
 
@@ -376,12 +529,13 @@ export function SpecialProgramView({
       setModalError('Nama Program Khusus wajib diisi.');
       return;
     }
-    if (modal.kelasMode === 'multi' && parseClassScopeInput(modal.kelas).length === 0) {
-      setModalError('Pilih minimal 1 kelas peserta untuk mode beberapa kelas.');
+    if (modal.meeting_rows.length === 0) {
+      setModalError('Tambahkan minimal 1 jadwal pertemuan.');
       return;
     }
-    if (modal.hari_jadwal_list.length === 0) {
-      setModalError('Pilih minimal 1 hari pelaksanaan.');
+    const emptyClassIdx = modal.meeting_rows.findIndex((r) => !r.kelas.trim());
+    if (emptyClassIdx !== -1) {
+      setModalError(`Pilih minimal 1 kelas atau "Semua" pada Pertemuan P${emptyClassIdx + 1}.`);
       return;
     }
     if (!modal.jam_pelaksanaan.trim()) {
@@ -389,19 +543,23 @@ export function SpecialProgramView({
       return;
     }
 
+    const derived = deriveSummaryFromRows(modal.meeting_rows);
+
     setSaving(true);
     try {
       const saved = await saveProgramKhusus(user, {
         id: modal.id,
         nama_program: modal.nama_program,
-        kelas: modal.kelas.trim() || 'Semua',
+        kelas: derived.kelas,
         pembina_id: modal.pembina_id || null,
-        hari_jadwal: modal.hari_jadwal_list[0],
-        hari_jadwal_list: modal.hari_jadwal_list,
-        target_pertemuan_bulan: modal.target_pertemuan_bulan,
+        hari_jadwal: derived.hari_jadwal_list[0],
+        hari_jadwal_list: derived.hari_jadwal_list,
+        target_pertemuan_bulan: modal.meeting_rows.length,
         jam_pelaksanaan: modal.jam_pelaksanaan,
         siswa_ids: modal.siswa_ids,
-        meeting_classes: modal.meeting_classes,
+        meeting_classes: derived.meeting_classes,
+        meeting_days: derived.meeting_days,
+        meeting_dates: modal.meeting_dates,
       });
 
       // Jika Admin memilih pembina yang sudah memiliki akun, tautkan otomatis ke penugasan akunnya
@@ -544,6 +702,9 @@ export function SpecialProgramView({
           target_pertemuan_bulan: coachModal.program.target_pertemuan_bulan,
           jam_pelaksanaan: coachModal.program.jam_pelaksanaan || '07:00 - 08:00',
           siswa_ids: coachModal.program.student_ids ?? [],
+          meeting_classes: coachModal.program.meeting_classes,
+          meeting_days: coachModal.program.meeting_days,
+          meeting_dates: coachModal.program.meeting_dates,
         });
       }
 
@@ -706,12 +867,7 @@ export function SpecialProgramView({
                   : null;
                 const coachText =
                   assignedCoaches.length > 0
-                    ? assignedCoaches
-                        .map((c) => {
-                          const cls = getAssignedClassesForCoach(c, prog.id);
-                          return cls.length > 0 ? `${c.nama} (${cls.join(', ')})` : c.nama;
-                        })
-                        .join(' · ')
+                    ? formatAssignedCoachesSummary(assignedCoaches, prog.id)
                     : fallbackTeacher?.nama || 'Belum ditentukan';
                 const memberCount = prog.student_ids?.length ?? 0;
                 const isConfirming = confirmDeleteId === prog.id;
@@ -743,6 +899,27 @@ export function SpecialProgramView({
                           </span>
                         )}
                       </div>
+                      {(prog.meeting_days || prog.meeting_classes) && (
+                        <div className="mt-1.5 flex flex-wrap gap-1">
+                          {Array.from(
+                            {
+                              length: Math.max(
+                                prog.target_pertemuan_bulan ?? 0,
+                                ...Object.keys(prog.meeting_days ?? {}).map(Number),
+                                ...Object.keys(prog.meeting_classes ?? {}).map(Number)
+                              ),
+                            },
+                            (_, i) => i + 1
+                          ).map((pNum) => (
+                            <span
+                              key={pNum}
+                              className="inline-flex items-center rounded border border-[#BAE6FD] bg-[#F0F9FF] px-1.5 py-0.5 text-[10px] font-medium text-[#0369A1] tabular-nums"
+                            >
+                              P{pNum}: {formatDayShort(getMeetingDay(prog, pNum))} ({getMeetingClass(prog, pNum)})
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </td>
                     <td className="px-4 py-3.5 text-xs text-[#475569]">
                       <div>{coachText}</div>
@@ -901,22 +1078,13 @@ export function SpecialProgramView({
                         if (
                           !prev.id &&
                           isMengajiName &&
-                          prev.hari_jadwal_list.length === 1 &&
-                          !prev.target_pertemuan_bulan
+                          prev.meeting_rows.length < 8
                         ) {
-                          const defaultMulti =
-                            prev.kelas === 'Semua'
-                              ? classDropdownOptions.slice(0, Math.min(3, classDropdownOptions.length))
-                              : parseClassScopeInput(prev.kelas);
                           setFilterOnlyTargetClass(true);
-                          return {
-                            ...prev,
-                            nama_program: nextName,
-                            kelasMode: 'multi',
-                            kelas: defaultMulti.join(', ') || '1, 2, 3',
-                            hari_jadwal_list: ['Senin', 'Kamis'],
-                            target_pertemuan_bulan: 8,
-                          };
+                          return applyMeetingRowsUpdate(
+                            { ...prev, nama_program: nextName },
+                            buildMengajiMeetingRows()
+                          );
                         }
                         return { ...prev, nama_program: nextName };
                       });
@@ -926,187 +1094,168 @@ export function SpecialProgramView({
                   />
                 </div>
 
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-[#0F172A]">
-                    Kelas <span className="text-[#DC2626]">*</span>
-                  </label>
-                  <select
-                    required
-                    value={
-                      modal.kelasMode === 'multi'
-                        ? '__MULTI__'
-                        : modal.kelasMode === 'all'
-                          ? 'Semua'
-                          : modal.kelas
-                    }
-                    onChange={(e) => handleTargetKelasSelectChange(e.target.value)}
-                    className="w-full rounded-lg border border-[#BAE6FD] bg-white px-3 py-2 text-sm text-[#0F172A] focus:border-[#0EA5E9] focus:outline-none focus:ring-2 focus:ring-[#0EA5E9]/20"
-                  >
-                    <option value="Semua">Semua Kelas</option>
-                    <option value="__MULTI__">Beberapa Kelas (Multi-kelas)</option>
-                    {classDropdownOptions.map((cls) => (
-                      <option key={cls} value={cls}>
-                        {/^(kelas|kls)\b/i.test(cls) ? cls : `Kelas ${cls}`}
-                      </option>
-                    ))}
-                  </select>
-                  {modal.kelasMode === 'multi' && (
-                    <div className="mt-2 rounded-lg border border-[#BAE6FD] bg-[#F8FDFF] p-2.5">
-                      <div className="mb-1.5 text-[11px] font-medium text-[#0369A1]">
-                        Pilih Beberapa Kelas ({selectedModalClasses.length} dipilih):
+                {/* Jadwal per Pertemuan: Pilih Hari & Kelas */}
+                <div className="sm:col-span-2 rounded-xl border border-[#BAE6FD] bg-[#F8FDFF] p-4 space-y-3">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-semibold text-[#0C4A6E]">
+                        Jadwal per Pertemuan (Pilih Hari & Kelas) <span className="text-[#DC2626]">*</span>
                       </div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {classDropdownOptions.map((cls) => {
-                          const isChecked = selectedModalClasses.some(
-                            (c) => c.toUpperCase() === cls.toUpperCase()
-                          );
-                          return (
-                            <label
-                              key={cls}
-                              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
-                                isChecked
+                      <p className="mt-0.5 text-[11px] text-[#64748B]">
+                        Atur hari dan kelas peserta untuk setiap pertemuan ({modal.meeting_rows.length}x / bulan ·{' '}
+                        <span className="font-medium text-[#0369A1]">
+                          {formatScheduleDaysLabel({
+                            hari_jadwal: modal.hari_jadwal_list[0] ?? 'Selasa',
+                            hari_jadwal_list: modal.hari_jadwal_list,
+                          })}
+                        </span>
+                        ).
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setMeetingRowCountPreset(4)}
+                        className={`rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                          modal.meeting_rows.length === 4
+                            ? 'border-[#0284C7] bg-[#0EA5E9] text-white'
+                            : 'border-[#BAE6FD] bg-white text-[#475569] hover:bg-[#F0F9FF]'
+                        }`}
+                      >
+                        4 Pertemuan
+                      </button>
+                      <button
+                        type="button"
+                        onClick={applyMengajiPreset}
+                        className={`rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                          modal.meeting_rows.length === 8
+                            ? 'border-[#0284C7] bg-[#0EA5E9] text-white'
+                            : 'border-[#BAE6FD] bg-white text-[#475569] hover:bg-[#F0F9FF]'
+                        }`}
+                      >
+                        8 Pertemuan
+                      </button>
+                      <button
+                        type="button"
+                        onClick={addMeetingRow}
+                        className="inline-flex items-center gap-1 rounded-md border border-[#0284C7] bg-white px-2.5 py-1 text-[11px] font-medium text-[#0284C7] hover:bg-[#E0F2FE]"
+                      >
+                        <Plus className="h-3 w-3" strokeWidth={2} />
+                        Tambah Pertemuan
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    {modal.meeting_rows.map((row, idx) => {
+                      const pNum = idx + 1;
+                      const isAll = row.kelas.trim().toLowerCase() === 'semua';
+                      const selectedCls = isAll ? [] : parseClassScopeInput(row.kelas);
+                      return (
+                        <div
+                          key={pNum}
+                          className="flex flex-col gap-2.5 rounded-lg border border-[#BAE6FD] bg-white p-3 sm:flex-row sm:items-center"
+                        >
+                          <div className="flex items-center justify-between gap-2 sm:w-44 sm:shrink-0">
+                            <span className="inline-flex h-7 w-9 shrink-0 items-center justify-center rounded-md bg-[#E0F2FE] text-xs font-bold text-[#0369A1] tabular-nums">
+                              P{pNum}
+                            </span>
+                            <select
+                              value={row.day}
+                              onChange={(e) =>
+                                updateMeetingRowDay(idx, e.target.value as DayNameId)
+                              }
+                              aria-label={`Hari Pertemuan ${pNum}`}
+                              className="flex-1 rounded-md border border-[#BAE6FD] bg-white px-2.5 py-1.5 text-xs font-medium text-[#0F172A] focus:border-[#0EA5E9] focus:outline-none focus:ring-2 focus:ring-[#0EA5E9]/20"
+                            >
+                              {DAY_OPTIONS.map((day) => (
+                                <option key={day} value={day}>
+                                  {day}
+                                </option>
+                              ))}
+                            </select>
+                            <button
+                              type="button"
+                              disabled={modal.meeting_rows.length <= 1}
+                              onClick={() => removeMeetingRow(idx)}
+                              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[#FECACA] bg-white text-[#DC2626] hover:bg-[#FEF2F2] disabled:opacity-40 sm:hidden"
+                              aria-label={`Hapus Pertemuan ${pNum}`}
+                              title="Hapus pertemuan"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                            </button>
+                          </div>
+
+                          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+                            <span className="mr-0.5 text-[11px] font-medium text-[#64748B]">
+                              Kelas:
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => toggleMeetingRowClass(idx, 'Semua')}
+                              className={`rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
+                                isAll
                                   ? 'border-[#0284C7] bg-[#0EA5E9] text-white'
                                   : 'border-[#BAE6FD] bg-white text-[#475569] hover:bg-[#F0F9FF]'
                               }`}
                             >
-                              <input
-                                type="checkbox"
-                                checked={isChecked}
-                                onChange={() => toggleMultiClass(cls)}
-                                className="sr-only"
-                              />
-                              <span>{/^(kelas|kls)\b/i.test(cls) ? cls : `Kelas ${cls}`}</span>
-                            </label>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-                </div>
+                              Semua
+                            </button>
+                            {classDropdownOptions.map((cls) => {
+                              const checked =
+                                !isAll &&
+                                selectedCls.some(
+                                  (c) => c.toUpperCase() === cls.toUpperCase()
+                                );
+                              return (
+                                <button
+                                  key={cls}
+                                  type="button"
+                                  onClick={() => toggleMeetingRowClass(idx, cls)}
+                                  className={`rounded-md border px-2 py-1 text-[11px] font-medium transition-colors tabular-nums ${
+                                    checked
+                                      ? 'border-[#0284C7] bg-[#0EA5E9] text-white'
+                                      : 'border-[#BAE6FD] bg-white text-[#475569] hover:bg-[#F0F9FF]'
+                                  }`}
+                                >
+                                  {cls}
+                                </button>
+                              );
+                            })}
+                            {!row.kelas.trim() && (
+                              <span className="text-[11px] font-medium text-[#DC2626]">
+                                Pilih minimal 1 kelas
+                              </span>
+                            )}
+                          </div>
 
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-[#0F172A]">
-                    Target Pertemuan per Bulan
-                  </label>
-                  <select
-                    value={modal.target_pertemuan_bulan ? String(modal.target_pertemuan_bulan) : ''}
-                    onChange={(e) => {
-                      const val = e.target.value ? Number(e.target.value) : undefined;
-                      setModal((prev) => {
-                        if (!prev) return prev;
-                        const nextDays =
-                          val === 8 && prev.hari_jadwal_list.length < 2
-                            ? DAY_OPTIONS.filter(
-                                (d) =>
-                                  prev.hari_jadwal_list.includes(d) ||
-                                  d === (prev.hari_jadwal_list[0] === 'Kamis' ? 'Senin' : 'Kamis')
-                              )
-                            : prev.hari_jadwal_list;
-                        return {
-                          ...prev,
-                          target_pertemuan_bulan: val,
-                          hari_jadwal_list: nextDays,
-                        };
-                      });
-                    }}
-                    className="w-full rounded-lg border border-[#BAE6FD] bg-white px-3 py-2 text-sm text-[#0F172A] focus:border-[#0EA5E9] focus:outline-none focus:ring-2 focus:ring-[#0EA5E9]/20"
-                  >
-                    <option value="">Sesuai Hari Kalender (4–5x / bulan)</option>
-                    <option value="8">8x Pertemuan / Bulan (Program Mengaji)</option>
-                  </select>
-                </div>
-
-                <div className="sm:col-span-2">
-                  <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-                    <label className="block text-xs font-medium text-[#0F172A]">
-                      Hari Pelaksanaan (bisa pilih lebih dari 1 hari) <span className="text-[#DC2626]">*</span>
-                    </label>
-                    <span className="text-[11px] font-medium text-[#0284C7]">
-                      Terpilih: Setiap {formatScheduleDaysLabel({
-                        hari_jadwal: modal.hari_jadwal_list[0] ?? 'Selasa',
-                        hari_jadwal_list: modal.hari_jadwal_list,
-                      })}
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {DAY_OPTIONS.map((day) => {
-                      const active = modal.hari_jadwal_list.includes(day);
-                      return (
-                        <button
-                          key={day}
-                          type="button"
-                          onClick={() => toggleScheduleDay(day)}
-                          className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
-                            active
-                              ? 'border-[#0284C7] bg-[#0EA5E9] text-white'
-                              : 'border-[#BAE6FD] bg-white text-[#475569] hover:bg-[#F0F9FF]'
-                          }`}
-                        >
-                          {day}
-                        </button>
+                          <button
+                            type="button"
+                            disabled={modal.meeting_rows.length <= 1}
+                            onClick={() => removeMeetingRow(idx)}
+                            className="hidden h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[#FECACA] bg-white text-[#DC2626] hover:bg-[#FEF2F2] disabled:opacity-40 sm:inline-flex"
+                            aria-label={`Hapus Pertemuan ${pNum}`}
+                            title="Hapus pertemuan"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                          </button>
+                        </div>
                       );
                     })}
                   </div>
-                  {modal.target_pertemuan_bulan === 8 && modal.hari_jadwal_list.length < 2 && (
-                    <p className="mt-1.5 text-[11px] text-[#D97706]">
-                      Pilih minimal 2 hari per minggu agar setiap bulan tetap menghasilkan 8 pertemuan.
-                    </p>
-                  )}
-                </div>
 
-                {modal.target_pertemuan_bulan === 8 && (
-                  <div className="sm:col-span-2 rounded-xl border border-[#BAE6FD] bg-[#F8FDFF] p-4 space-y-3">
-                    <div>
-                      <div className="text-xs font-semibold text-[#0C4A6E]">
-                        Pengaturan Kelas per Pertemuan (P1 — P8)
-                      </div>
-                      <p className="text-[11px] text-[#64748B]">
-                        Sesuaikan kelas peserta untuk setiap pertemuan (misal: P1: 3, 4; P2: 5, 6; dst.).
-                      </p>
-                    </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                      {[1, 2, 3, 4, 5, 6, 7, 8].map((pNum) => {
-                        const dayName =
-                          pNum % 2 !== 0
-                            ? modal.hari_jadwal_list[0] || 'Selasa'
-                            : modal.hari_jadwal_list[1] || modal.hari_jadwal_list[0] || 'Kamis';
-                        return (
-                          <div
-                            key={pNum}
-                            className="rounded-lg border border-[#BAE6FD] bg-white p-2.5 space-y-1"
-                          >
-                            <div className="flex items-center justify-between text-[11px] font-medium text-[#0369A1]">
-                              <span>P{pNum}</span>
-                              <span className="text-[10px] text-[#64748B]">{dayName}</span>
-                            </div>
-                            <input
-                              type="text"
-                              value={
-                                modal.meeting_classes[pNum] ??
-                                (DEFAULT_MENGAJI_MEETING_CLASSES[pNum] || (pNum % 2 !== 0 ? '3, 4' : '5, 6'))
-                              }
-                              onChange={(e) => {
-                                const val = e.target.value;
-                                setModal((prev) => {
-                                  if (!prev) return prev;
-                                  return {
-                                    ...prev,
-                                    meeting_classes: {
-                                      ...prev.meeting_classes,
-                                      [pNum]: val,
-                                    },
-                                  };
-                                });
-                              }}
-                              placeholder="3, 4"
-                              className="w-full rounded border border-[#BAE6FD] bg-[#F8FDFF] px-2 py-1 text-xs text-[#0F172A]"
-                            />
-                          </div>
-                        );
-                      })}
-                    </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E0F2FE] pt-2 text-[11px] text-[#475569]">
+                    <span>
+                      Cakupan kelas gabungan:{' '}
+                      <strong className="text-[#0C4A6E]">
+                        {modal.kelas === 'Semua' ? 'Semua Kelas' : `Kelas ${modal.kelas}`}
+                      </strong>
+                    </span>
+                    <span className="tabular-nums">
+                      Total: <strong className="text-[#0C4A6E]">{modal.meeting_rows.length} pertemuan/bulan</strong>
+                    </span>
                   </div>
-                )}
+                </div>
 
                 <div>
                   <label className="mb-1.5 block text-xs font-medium text-[#0F172A]">

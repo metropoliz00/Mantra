@@ -1,6 +1,6 @@
 import { Calendar, Download, Loader2, Users } from 'lucide-react';
 import { ReactNode, useMemo } from 'react';
-import { getAssignedClassesForCoach } from '@/src/lib/classScope';
+import { getCoachRoleTitle, groupCoachesByClassScope } from '@/src/lib/classScope';
 import {
   DAY_OPTIONS,
   formatScheduleDaysLabel,
@@ -50,6 +50,21 @@ export function EkstraMonthToolbar({
     () => getMonthOptions({ semester, tahunAjaran }),
     [semester, tahunAjaran]
   );
+  const coachRoleTitle = getCoachRoleTitle(selectedEkstra?.jenis);
+  const coachGroups = useMemo(
+    () =>
+      coachOptions && coachOptions.length > 0
+        ? groupCoachesByClassScope(coachOptions, selectedEkstraId, coachRoleTitle)
+        : [],
+    [coachOptions, selectedEkstraId, coachRoleTitle]
+  );
+  const selectedCoachGroupValue = useMemo(() => {
+    if (coachGroups.length === 0) return '';
+    const matched = coachGroups.find(
+      (g) => selectedCoachId && g.memberUserIds.includes(selectedCoachId)
+    );
+    return matched?.value ?? coachGroups[0].value;
+  }, [coachGroups, selectedCoachId]);
   const showCoachSwitcher =
     (role === UserRole.ADMIN || role === UserRole.KEPALA_SEKOLAH) &&
     Boolean(onSelectCoach) &&
@@ -98,7 +113,7 @@ export function EkstraMonthToolbar({
           {showCoachSwitcher && coachOptions && onSelectCoach && (
             <div>
               <label className="mb-1.5 block text-xs font-medium text-[#475569]">
-                Pembina / Kelas Ampu
+                {getCoachRoleTitle(selectedEkstra?.jenis)} / Kelas Ampu
               </label>
               <div className="relative">
                 <Users
@@ -106,20 +121,16 @@ export function EkstraMonthToolbar({
                   strokeWidth={1.75}
                 />
                 <select
-                  value={selectedCoachId || coachOptions[0].user_id}
+                  value={selectedCoachGroupValue}
+                  disabled={coachGroups.length <= 1}
                   onChange={(e) => onSelectCoach(e.target.value)}
-                  className="w-full rounded-lg border border-[#7DD3FC] bg-[#F0F9FF] py-2 pl-9 pr-3 text-sm font-medium text-[#0C4A6E] focus:border-[#0EA5E9] focus:outline-none focus:ring-2 focus:ring-[#0EA5E9]/20"
+                  className="w-full rounded-lg border border-[#7DD3FC] bg-[#F0F9FF] py-2 pl-9 pr-3 text-sm font-medium text-[#0C4A6E] focus:border-[#0EA5E9] focus:outline-none focus:ring-2 focus:ring-[#0EA5E9]/20 disabled:cursor-default disabled:opacity-95"
                 >
-                  {coachOptions.map((coach) => {
-                    const classes = getAssignedClassesForCoach(coach, selectedEkstraId);
-                    const classText =
-                      classes.length > 0 ? `Kelas ${classes.join(', ')}` : 'Semua Kelas';
-                    return (
-                      <option key={coach.user_id} value={coach.user_id}>
-                        {coach.nama} — {classText}
-                      </option>
-                    );
-                  })}
+                  {coachGroups.map((group) => (
+                    <option key={group.value} value={group.value}>
+                      {group.label}
+                    </option>
+                  ))}
                 </select>
               </div>
             </div>

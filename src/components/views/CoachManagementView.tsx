@@ -60,10 +60,10 @@ const ACCOUNT_TYPE_META: Record<
   { label: string; badgeClass: string; desc: string; defaultJabatan: string; dbRole: UserRole }
 > = {
   pembina_ekstra: {
-    label: 'Pembina Ekstra',
+    label: 'Pelatih Ekstra',
     badgeClass: 'border-[#A7F3D0] bg-[#ECFDF5] text-[#059669]',
     desc: 'Input absen & jurnal khusus pada ekstrakurikuler yang ditugaskan serta unggah TTD PNG pribadi.',
-    defaultJabatan: 'Pembina Ekstrakurikuler',
+    defaultJabatan: 'Pelatih Ekstrakurikuler',
     dbRole: UserRole.PEMBINA,
   },
   pembina_program: {
@@ -480,10 +480,10 @@ export function CoachManagementView({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-base font-semibold text-[#0F172A]">
-            Daftar Akun Pengguna (Pembina Ekstra, Pembina Program, Kepala Sekolah & Admin)
+            Daftar Akun Pengguna (Pelatih Ekstra, Pembina Program, Kepala Sekolah & Admin)
           </h2>
           <p className="text-xs text-[#64748B]">
-            Kelola akun Admin, Kepala Sekolah, Pembina Ekstrakurikuler, dan Pembina Program Khusus.
+            Kelola akun Admin, Kepala Sekolah, Pelatih Ekstrakurikuler, dan Pembina Program Khusus.
           </p>
         </div>
 
@@ -522,7 +522,7 @@ export function CoachManagementView({
             { key: 'all', label: `Semua (${roleCounts.all})` },
             {
               key: 'pembina_ekstra',
-              label: `Pembina Ekstra (${roleCounts.pembina_ekstra})`,
+              label: `Pelatih Ekstra (${roleCounts.pembina_ekstra})`,
             },
             {
               key: 'pembina_program',
@@ -856,7 +856,7 @@ export function CoachManagementView({
                   }}
                   className="w-full rounded-lg border border-[#BAE6FD] bg-white px-3 py-2 text-sm text-[#0F172A] disabled:bg-[#F0F9FF] disabled:text-[#64748B]"
                 >
-                  <option value="pembina_ekstra">Pembina / Pelatih Ekstrakurikuler</option>
+                  <option value="pembina_ekstra">Pelatih Ekstrakurikuler</option>
                   <option value="pembina_program">Pembina Program Khusus</option>
                   <option value="kepala_sekolah">Kepala Sekolah (Monitoring & TTD)</option>
                   <option value="admin">Admin (Pengelola Sistem)</option>

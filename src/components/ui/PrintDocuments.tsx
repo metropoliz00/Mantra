@@ -17,7 +17,11 @@ import {
   getMonthYearLabel,
   getMeetingClass,
 } from '@/src/lib/schedule';
-import { parseClassScopeInput, studentMatchesAssignedClasses } from '@/src/lib/classScope';
+import {
+  getCoachRoleTitle,
+  parseClassScopeInput,
+  studentMatchesAssignedClasses,
+} from '@/src/lib/classScope';
 
 interface SignatureBlockProps {
   schoolProfile: SchoolProfile;
@@ -25,9 +29,12 @@ interface SignatureBlockProps {
   coachProfile?: MantraProfile | null;
   coachProfiles?: MantraProfile[];
   fallbackCoachLabel?: string;
+  overrideSingleCoachLabel?: string;
+  coachRoleTitle?: 'Pembina' | 'Pelatih';
   bulanTahun: string;
   showTtdPng?: boolean;
   compactMargin?: boolean;
+  stackedHeadmasterWhenMultiCoach?: boolean;
 }
 
 function resolveEffectiveCoaches(
@@ -51,10 +58,13 @@ function OfficialSignatureFooter({
   headmasterProfile,
   coachProfile,
   coachProfiles,
-  fallbackCoachLabel = 'Pembina Ekstrakurikuler',
+  fallbackCoachLabel = 'Pelatih Ekstrakurikuler',
+  overrideSingleCoachLabel,
+  coachRoleTitle = 'Pembina',
   bulanTahun,
   showTtdPng = true,
   compactMargin = false,
+  stackedHeadmasterWhenMultiCoach = false,
 }: SignatureBlockProps) {
   const kota = schoolProfile.kota_kecamatan || 'Kota';
   const tanggalAkhir = getEndOfMonthIndonesianDate(bulanTahun);
@@ -82,15 +92,15 @@ function OfficialSignatureFooter({
               />
             ) : null}
           </div>
-          <div className="font-bold underline">{schoolProfile.nama_kepala_sekolah || '-'}</div>
-          <div className="tabular-nums">NIP. {schoolProfile.nip_kepala_sekolah || '-'}</div>
+          <div className="font-bold">{schoolProfile.nama_kepala_sekolah || '-'}</div>
+          <div className="tabular-nums">NIP {schoolProfile.nip_kepala_sekolah || '-'}</div>
         </div>
 
         <div className="text-center">
           <div>
             {kota}, {tanggalAkhir}
           </div>
-          <div>{singleCoach?.jabatan || fallbackCoachLabel}</div>
+          <div>{overrideSingleCoachLabel || singleCoach?.jabatan || fallbackCoachLabel}</div>
           <div className="mx-auto my-1 flex h-20 w-44 items-center justify-center">
             {coachTtd ? (
               <img
@@ -101,13 +111,65 @@ function OfficialSignatureFooter({
               />
             ) : null}
           </div>
-          <div className="font-bold underline">{singleCoach?.nama || '-'}</div>
+          <div className="font-bold">{singleCoach?.nama || '-'}</div>
         </div>
       </div>
     );
   }
 
   if (effectiveCoaches.length === 2) {
+    if (stackedHeadmasterWhenMultiCoach) {
+      return (
+        <div
+          className={`${compactMargin ? 'mt-6' : 'mt-9'} text-[11.5pt] leading-snug text-black`}
+          style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}
+        >
+          <div className="mb-1 text-center">
+            {kota}, {tanggalAkhir}
+          </div>
+
+          <div className="grid grid-cols-2 gap-8">
+            {effectiveCoaches.map((coach, idx) => {
+              const coachTtd = showTtdPng ? coach?.ttd_url || null : null;
+              return (
+                <div key={coach?.id || idx} className="text-center">
+                  <div>{coachRoleTitle} {idx + 1}</div>
+                  <div className="mx-auto my-1 flex h-20 w-44 items-center justify-center">
+                    {coachTtd ? (
+                      <img
+                        src={coachTtd}
+                        alt={`Tanda tangan ${coachRoleTitle} ${idx + 1}`}
+                        referrerPolicy="no-referrer"
+                        className="ttd-multiply max-h-20 max-w-full object-contain"
+                      />
+                    ) : null}
+                  </div>
+                  <div className="font-bold">{coach?.nama || '-'}</div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="mx-auto mt-6 max-w-xs text-center">
+            <div>Mengetahui,</div>
+            <div>Kepala Sekolah</div>
+            <div className="mx-auto my-1 flex h-20 w-44 items-center justify-center">
+              {headmasterTtd ? (
+                <img
+                  src={headmasterTtd}
+                  alt="Tanda tangan Kepala Sekolah"
+                  referrerPolicy="no-referrer"
+                  className="ttd-multiply max-h-20 max-w-full object-contain"
+                />
+              ) : null}
+            </div>
+            <div className="font-bold">{schoolProfile.nama_kepala_sekolah || '-'}</div>
+            <div className="tabular-nums">NIP {schoolProfile.nip_kepala_sekolah || '-'}</div>
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div
         className={`${compactMargin ? 'mt-7' : 'mt-9'} grid grid-cols-3 gap-4 text-[11.5pt] leading-snug text-black`}
@@ -126,8 +188,8 @@ function OfficialSignatureFooter({
               />
             ) : null}
           </div>
-          <div className="font-bold underline">{schoolProfile.nama_kepala_sekolah || '-'}</div>
-          <div className="tabular-nums">NIP. {schoolProfile.nip_kepala_sekolah || '-'}</div>
+          <div className="font-bold">{schoolProfile.nama_kepala_sekolah || '-'}</div>
+          <div className="tabular-nums">NIP {schoolProfile.nip_kepala_sekolah || '-'}</div>
         </div>
 
         {effectiveCoaches.map((coach, idx) => {
@@ -135,18 +197,18 @@ function OfficialSignatureFooter({
           return (
             <div key={coach?.id || idx} className="text-center">
               <div>{idx === effectiveCoaches.length - 1 ? `${kota}, ${tanggalAkhir}` : '\u00A0'}</div>
-              <div>Pembina {idx + 1}</div>
+              <div>{coachRoleTitle} {idx + 1}</div>
               <div className="mx-auto my-1 flex h-20 w-40 items-center justify-center">
                 {coachTtd ? (
                   <img
                     src={coachTtd}
-                    alt={`Tanda tangan Pembina ${idx + 1}`}
+                    alt={`Tanda tangan ${coachRoleTitle} ${idx + 1}`}
                     referrerPolicy="no-referrer"
                     className="ttd-multiply max-h-20 max-w-full object-contain"
                   />
                 ) : null}
               </div>
-              <div className="font-bold underline">{coach?.nama || '-'}</div>
+              <div className="font-bold">{coach?.nama || '-'}</div>
             </div>
           );
         })}
@@ -159,6 +221,12 @@ function OfficialSignatureFooter({
       className={`${compactMargin ? 'mt-5' : 'mt-7'} space-y-5 text-[11pt] leading-snug text-black`}
       style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}
     >
+      {stackedHeadmasterWhenMultiCoach && (
+        <div className="text-center text-[11.5pt]">
+          {kota}, {tanggalAkhir}
+        </div>
+      )}
+
       <div
         className={`grid gap-4 ${
           effectiveCoaches.length >= 4 ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'
@@ -167,22 +235,25 @@ function OfficialSignatureFooter({
         {effectiveCoaches.map((coach, idx) => {
           const coachTtd = showTtdPng ? coach?.ttd_url || null : null;
           const isTopRight =
+            !stackedHeadmasterWhenMultiCoach &&
             idx === Math.min(effectiveCoaches.length, effectiveCoaches.length >= 4 ? 4 : 3) - 1;
           return (
             <div key={coach?.id || idx} className="text-center">
-              <div>{isTopRight ? `${kota}, ${tanggalAkhir}` : '\u00A0'}</div>
-              <div>Pembina {idx + 1}</div>
+              {!stackedHeadmasterWhenMultiCoach && (
+                <div>{isTopRight ? `${kota}, ${tanggalAkhir}` : '\u00A0'}</div>
+              )}
+              <div>{coachRoleTitle} {idx + 1}</div>
               <div className="mx-auto my-1 flex h-16 w-36 items-center justify-center">
                 {coachTtd ? (
                   <img
                     src={coachTtd}
-                    alt={`Tanda tangan Pembina ${idx + 1}`}
+                    alt={`Tanda tangan ${coachRoleTitle} ${idx + 1}`}
                     referrerPolicy="no-referrer"
                     className="ttd-multiply max-h-16 max-w-full object-contain"
                   />
                 ) : null}
               </div>
-              <div className="font-bold underline">{coach?.nama || '-'}</div>
+              <div className="font-bold">{coach?.nama || '-'}</div>
             </div>
           );
         })}
@@ -201,8 +272,8 @@ function OfficialSignatureFooter({
             />
           ) : null}
         </div>
-        <div className="font-bold underline">{schoolProfile.nama_kepala_sekolah || '-'}</div>
-        <div className="tabular-nums">NIP. {schoolProfile.nip_kepala_sekolah || '-'}</div>
+        <div className="font-bold">{schoolProfile.nama_kepala_sekolah || '-'}</div>
+        <div className="tabular-nums">NIP {schoolProfile.nip_kepala_sekolah || '-'}</div>
       </div>
     </div>
   );
@@ -252,15 +323,17 @@ export function CoachAttendancePrintDoc({
     .filter((item): item is { meeting: MeetingDate; holiday: SchoolHoliday } => Boolean(item.holiday));
 
   const effectiveCoaches = resolveEffectiveCoaches(coachProfiles, coachProfile);
-  const fallbackCoachLabel =
-    ekstra.jenis === 'program_khusus' ? 'Pembina Program' : 'Pembina Ekstrakurikuler';
+  const coachRoleTitle = getCoachRoleTitle(ekstra.jenis);
+  const singleCoachLabel = `${coachRoleTitle} ${ekstra.nama_ekstra}`;
   const hasMultipleCoaches = effectiveCoaches.length > 1;
   const isManyMeetings = meetings.length >= 6;
 
   return (
     <div className="a4-document">
       <div className="mb-6 text-center leading-snug tracking-wide">
-        <div className="text-[13pt] font-bold uppercase">DAFTAR HADIR PEMBINA</div>
+        <div className="text-[13pt] font-bold uppercase">
+          DAFTAR HADIR {coachRoleTitle.toUpperCase()}
+        </div>
         <div className="text-[13pt] font-bold uppercase">
           {ekstra.jenis === 'program_khusus' ? 'PROGRAM KHUSUS' : 'EKSTRAKULIKULER'}{' '}
           {ekstra.nama_ekstra} KELAS {activeKelas}
@@ -339,8 +412,8 @@ export function CoachAttendancePrintDoc({
           {effectiveCoaches.map((coach, coachIdx) => {
             const coachUserId = coach?.user_id;
             const roleSubtitle = hasMultipleCoaches
-              ? `Pembina ${coachIdx + 1}`
-              : coach?.jabatan || fallbackCoachLabel;
+              ? `${coachRoleTitle} ${coachIdx + 1}`
+              : singleCoachLabel;
 
             return (
               <tr key={coach?.id || coachIdx}>
@@ -417,7 +490,9 @@ export function CoachAttendancePrintDoc({
         headmasterProfile={headmasterProfile}
         coachProfile={coachProfile}
         coachProfiles={coachProfiles}
-        fallbackCoachLabel={fallbackCoachLabel}
+        fallbackCoachLabel={singleCoachLabel}
+        overrideSingleCoachLabel={singleCoachLabel}
+        coachRoleTitle={coachRoleTitle}
         bulanTahun={bulanTahun}
         showTtdPng={showTtdPng}
       />
@@ -576,7 +651,7 @@ function estimateStudentPages(
   const firstPageTopH =
     (hasPeriodeLine ? 124 : 104) + (hasJamPelaksanaan ? 32 : 30);
   const baseFooterH = hasActiveHolidays ? 260 : 230;
-  const footerH = coachCount >= 3 ? baseFooterH + 95 : baseFooterH;
+  const footerH = coachCount > 1 ? baseFooterH + 140 : baseFooterH;
 
   return packStudentPages(students, rowHeights, {
     pageInnerHeight: 1008,
@@ -591,6 +666,286 @@ function pagesSignatureKey(pages: StudentPageSlice[]): string {
   return pages
     .map((p) => `${p.startIndex}:${p.students.length}:${p.showFooter ? 1 : 0}`)
     .join('|');
+}
+
+function getAttendanceNoteText(
+  status: AttendanceStatus | undefined,
+  holiday?: SchoolHoliday
+): string {
+  if (holiday) return holiday.keterangan || 'Hari Libur';
+  if (status === AttendanceStatus.HADIR) return 'Hadir';
+  if (status === AttendanceStatus.IZIN) return 'Izin';
+  if (status === AttendanceStatus.SAKIT) return 'Sakit';
+  if (status === AttendanceStatus.ALPA) return 'Alpa';
+  return '';
+}
+
+interface ProgramKhususMeetingPrintSheetsProps {
+  meetingKey: string;
+  meeting: MeetingDate;
+  meetingClassLabel: string;
+  holiday?: SchoolHoliday;
+  isLastMeeting: boolean;
+  schoolProfile: SchoolProfile;
+  ekstra: Extracurricular;
+  bulanTahun: string;
+  monthLabel: string;
+  periodeLine: string | null;
+  displayStudents: Student[];
+  attendanceLookup: Record<string, StudentAttendance>;
+  coachProfile?: MantraProfile | null;
+  coachProfiles?: MantraProfile[];
+  headmasterProfile?: MantraProfile | null;
+  showTtdPng: boolean;
+  onMeetingPageCount?: (meetingKey: string, count: number) => void;
+}
+
+function ProgramKhususMeetingPrintSheets({
+  meetingKey,
+  meeting,
+  meetingClassLabel,
+  holiday,
+  isLastMeeting,
+  schoolProfile,
+  ekstra,
+  bulanTahun,
+  monthLabel,
+  periodeLine,
+  displayStudents,
+  attendanceLookup,
+  coachProfile,
+  coachProfiles,
+  headmasterProfile,
+  showTtdPng,
+  onMeetingPageCount,
+}: ProgramKhususMeetingPrintSheetsProps) {
+  const effectiveCoaches = resolveEffectiveCoaches(coachProfiles, coachProfile);
+  const layoutSignature = [
+    meetingKey,
+    meetingClassLabel,
+    displayStudents.map((s) => `${s.id}:${s.nama.length}`).join(','),
+    holiday?.tanggal ?? '',
+    String(effectiveCoaches.length),
+    showTtdPng ? '1' : '0',
+    ekstra.jam_pelaksanaan ?? '',
+  ].join('__');
+
+  const estimatedPages = useMemo(() => {
+    const rowHeights = displayStudents.map((stu) => {
+      const cleanLen = (stu.nama || '').trim().length;
+      const estLines = Math.max(1, Math.ceil(cleanLen / 34));
+      return 12 + estLines * 16;
+    });
+    const firstPageTopH = (periodeLine ? 124 : 104) + (ekstra.jam_pelaksanaan ? 32 : 30);
+    const baseFooterH = 225;
+    const footerH = effectiveCoaches.length > 1 ? baseFooterH + 145 : baseFooterH;
+    return packStudentPages(displayStudents, rowHeights, {
+      pageInnerHeight: 990,
+      firstPageTopH,
+      contPageTopH: 34,
+      theadH: 40,
+      footerH,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layoutSignature]);
+
+  const [measured, setMeasured] = useState<{
+    signature: string;
+    pages: StudentPageSlice[];
+  } | null>(null);
+
+  const pages = measured?.signature === layoutSignature ? measured.pages : estimatedPages;
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
+
+  useLayoutEffect(() => {
+    const root = wrapperRef.current;
+    if (!root || root.offsetWidth === 0 || displayStudents.length === 0) return;
+
+    const firstSheet = root.querySelector<HTMLElement>('[data-a4-sheet="0"]');
+    if (!firstSheet || firstSheet.clientWidth === 0) return;
+
+    const computed = window.getComputedStyle(firstSheet);
+    const padTop = parseFloat(computed.paddingTop) || 45;
+    const padBottom = parseFloat(computed.paddingBottom) || 53;
+    const fullA4HeightPx = (firstSheet.clientWidth * 297) / 210;
+    const pageInnerHeight = Math.max(700, fullA4HeightPx - padTop - padBottom - 26);
+
+    const firstTopEl = firstSheet.querySelector<HTMLElement>('[data-a4-first-top]');
+    const contTopEl = root.querySelector<HTMLElement>('[data-a4-cont-top]');
+    const theadEl = firstSheet.querySelector<HTMLElement>('[data-a4-thead]');
+    const footerEl = root.querySelector<HTMLElement>('[data-a4-footer]');
+
+    const firstPageTopH = firstTopEl ? firstTopEl.offsetHeight + 12 : 148;
+    const contPageTopH = contTopEl ? contTopEl.offsetHeight + 8 : 34;
+    const theadH = theadEl ? theadEl.offsetHeight : 40;
+    const footerH = footerEl ? footerEl.offsetHeight + 24 : 240;
+
+    const rowHeights: number[] = [];
+    let allMeasured = true;
+    for (let i = 0; i < displayStudents.length; i++) {
+      const rowEl = root.querySelector<HTMLElement>(`[data-student-row="${i}"]`);
+      if (!rowEl) {
+        allMeasured = false;
+        break;
+      }
+      rowHeights.push(rowEl.offsetHeight || 28);
+    }
+    if (!allMeasured) return;
+
+    const refined = packStudentPages(displayStudents, rowHeights, {
+      pageInnerHeight,
+      firstPageTopH,
+      contPageTopH,
+      theadH,
+      footerH,
+    });
+
+    if (pagesSignatureKey(refined) !== pagesSignatureKey(pages)) {
+      setMeasured({ signature: layoutSignature, pages: refined });
+    }
+  }, [layoutSignature, pages, displayStudents]);
+
+  useEffect(() => {
+    onMeetingPageCount?.(meetingKey, pages.length);
+  }, [meetingKey, pages.length, onMeetingPageCount]);
+
+  const renderTableHead = () => (
+    <thead data-a4-thead="true">
+      <tr>
+        <th className="w-10 text-center font-bold">NO</th>
+        <th className="text-center font-bold">NAMA SISWA</th>
+        <th className="w-20 text-center font-bold">KELAS</th>
+        <th className="w-32 text-center font-bold">KEHADIRAN (H/I/S/A)</th>
+        <th className="w-32 text-center font-bold">KET</th>
+      </tr>
+    </thead>
+  );
+
+  return (
+    <div ref={wrapperRef} className="flow-root">
+      {pages.map((page, pageIdx) => {
+        const isFirstPage = pageIdx === 0;
+        const isLastPageOfMeeting = pageIdx === pages.length - 1;
+        const shouldBreakAfter = !isLastPageOfMeeting || !isLastMeeting;
+
+        return (
+          <div
+            key={`${meetingKey}-page-${pageIdx}`}
+            data-a4-sheet={pageIdx}
+            className={`a4-document ${shouldBreakAfter ? 'a4-page-break' : ''}`}
+          >
+            {isFirstPage ? (
+              <div data-a4-first-top="true">
+                <div className="mb-4 text-center leading-snug tracking-wide">
+                  <div className="text-[13pt] font-bold uppercase">DAFTAR HADIR SISWA</div>
+                  <div className="text-[13pt] font-bold uppercase">
+                    PROGRAM KHUSUS {ekstra.nama_ekstra} KELAS {meetingClassLabel}
+                  </div>
+                  <div className="text-[13pt] font-bold uppercase">{schoolProfile.nama_sekolah}</div>
+                  {periodeLine && (
+                    <div className="mt-0.5 text-[10.5pt] font-bold">{periodeLine}</div>
+                  )}
+                </div>
+
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-[10.5pt]">
+                  <div>
+                    Pertemuan Ke :{' '}
+                    <span className="font-bold">
+                      P{meeting.pertemuanKe} ({meeting.fullDayLabel})
+                    </span>
+                    {holiday && (
+                      <span className="ml-2 text-xs font-bold text-[#DC2626]">
+                        (Hari Libur: {holiday.keterangan})
+                      </span>
+                    )}
+                  </div>
+                  {ekstra.jam_pelaksanaan && (
+                    <div>
+                      Jam : <span className="font-bold tabular-nums">{ekstra.jam_pelaksanaan}</span>
+                    </div>
+                  )}
+                  <div>
+                    Bulan : <span className="font-bold">{monthLabel}</span>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div
+                data-a4-cont-top="true"
+                className="mb-2 flex items-center justify-between border-b border-black/30 pb-1 text-[9.5pt]"
+              >
+                <div className="font-bold uppercase">
+                  DAFTAR HADIR SISWA — {ekstra.nama_ekstra} KELAS {meetingClassLabel} (P
+                  {meeting.pertemuanKe} · {meeting.displayDate})
+                </div>
+                <div className="font-bold tabular-nums">
+                  Halaman {pageIdx + 1} / {pages.length}
+                </div>
+              </div>
+            )}
+
+            {(page.students.length > 0 || displayStudents.length === 0) && (
+              <table className="a4-table text-[10pt]">
+                {renderTableHead()}
+                <tbody>
+                  {page.students.map((student, localIdx) => {
+                    const globalIdx = page.startIndex + localIdx;
+                    const att = attendanceLookup[`${student.id}__${meeting.isoDate}`];
+                    const statusText = holiday ? 'LIBUR' : att?.status ?? '-';
+                    const noteText = getAttendanceNoteText(att?.status, holiday);
+                    return (
+                      <tr key={student.id} data-student-row={globalIdx}>
+                        <td className="text-center font-medium tabular-nums">{globalIdx + 1}</td>
+                        <td className="px-2 font-medium">{student.nama}</td>
+                        <td className="text-center tabular-nums">{student.kelas}</td>
+                        <td className="text-center font-bold tracking-wider tabular-nums">
+                          {statusText}
+                        </td>
+                        <td className="px-2 text-center text-[9.5pt]">{noteText}</td>
+                      </tr>
+                    );
+                  })}
+                  {displayStudents.length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="px-6 py-10 text-center text-sm italic">
+                        Belum ada siswa terdaftar dalam kelas pertemuan ini.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            )}
+
+            {!isLastPageOfMeeting && pages.length > 1 && (
+              <div className="mt-2 flex items-center justify-between text-[8.5pt] italic text-neutral-700">
+                <span>Bersambung ke halaman {pageIdx + 2}...</span>
+                <span className="tabular-nums">
+                  Halaman {pageIdx + 1} / {pages.length}
+                </span>
+              </div>
+            )}
+
+            {page.showFooter && (
+              <div data-a4-footer="true" className="mt-6">
+                <OfficialSignatureFooter
+                  schoolProfile={schoolProfile}
+                  headmasterProfile={headmasterProfile}
+                  coachProfile={coachProfile}
+                  coachProfiles={coachProfiles}
+                  fallbackCoachLabel={`Pembina ${ekstra.nama_ekstra}`}
+                  overrideSingleCoachLabel={`Pembina ${ekstra.nama_ekstra}`}
+                  coachRoleTitle="Pembina"
+                  bulanTahun={bulanTahun}
+                  showTtdPng={showTtdPng}
+                  stackedHeadmasterWhenMultiCoach
+                />
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
 }
 
 export function StudentAttendancePrintDoc({
@@ -653,6 +1008,7 @@ export function StudentAttendancePrintDoc({
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   useLayoutEffect(() => {
+    if (ekstra.jenis === 'program_khusus') return;
     const root = containerRef.current;
     if (!root || root.offsetWidth === 0 || students.length === 0) return;
 
@@ -701,13 +1057,25 @@ export function StudentAttendancePrintDoc({
     }
   }, [layoutSignature, pages, students]);
 
+  const [progPageCounts, setProgPageCounts] = useState<Record<string, number>>({});
+  const handleMeetingPageCount = useMemo(
+    () => (meetingKey: string, count: number) => {
+      setProgPageCounts((prev) => (prev[meetingKey] === count ? prev : { ...prev, [meetingKey]: count }));
+    },
+    []
+  );
+
   useEffect(() => {
     if (ekstra.jenis === 'program_khusus') {
-      onPageCountChange?.(Math.max(1, meetings.length));
+      const total = meetings.reduce((sum, m) => {
+        const key = `${ekstra.id}-${m.pertemuanKe}-${m.isoDate}`;
+        return sum + (progPageCounts[key] ?? 1);
+      }, 0);
+      onPageCountChange?.(Math.max(1, total));
     } else {
       onPageCountChange?.(pages.length);
     }
-  }, [ekstra.jenis, meetings.length, pages.length, onPageCountChange]);
+  }, [ekstra.jenis, ekstra.id, meetings, progPageCounts, pages.length, onPageCountChange]);
 
   const studentTotals = useMemo(() => {
     return students.map((student) => {
@@ -795,6 +1163,7 @@ export function StudentAttendancePrintDoc({
     return (
       <div ref={containerRef}>
         {meetings.map((m, mIdx) => {
+          const meetingKey = `${ekstra.id}-${m.pertemuanKe}-${m.isoDate}`;
           const isLastMeeting = mIdx === meetings.length - 1;
           const meetingClassLabel = getMeetingClass(ekstra, m.pertemuanKe);
           const holiday = holidayByDate[m.isoDate];
@@ -810,93 +1179,26 @@ export function StudentAttendancePrintDoc({
           const displayStudents = meetingStudents.length > 0 ? meetingStudents : students;
 
           return (
-            <div
-              key={`prog-meeting-${m.pertemuanKe}-${m.isoDate}`}
-              data-a4-sheet={mIdx}
-              className={`a4-document ${!isLastMeeting ? 'a4-page-break' : ''}`}
-            >
-              <div data-a4-first-top="true">
-                <div className="mb-4 text-center leading-snug tracking-wide">
-                  <div className="text-[13pt] font-bold uppercase">DAFTAR HADIR SISWA</div>
-                  <div className="text-[13pt] font-bold uppercase">
-                    PROGRAM KHUSUS {ekstra.nama_ekstra} — KELAS {meetingClassLabel}
-                  </div>
-                  <div className="text-[13pt] font-bold uppercase">{schoolProfile.nama_sekolah}</div>
-                  {periodeLine && (
-                    <div className="mt-0.5 text-[10.5pt] font-bold">{periodeLine}</div>
-                  )}
-                </div>
-
-                <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-[10.5pt]">
-                  <div>
-                    Pertemuan Ke : <span className="font-bold">P{m.pertemuanKe} ({m.fullDayLabel})</span>
-                    {holiday && (
-                      <span className="ml-2 text-xs font-bold text-[#DC2626]">
-                        (Hari Libur: {holiday.keterangan})
-                      </span>
-                    )}
-                  </div>
-                  {ekstra.jam_pelaksanaan && (
-                    <div>
-                      Jam : <span className="font-bold tabular-nums">{ekstra.jam_pelaksanaan}</span>
-                    </div>
-                  )}
-                  <div>
-                    Bulan : <span className="font-bold">{monthLabel}</span>
-                  </div>
-                </div>
-              </div>
-
-              <table className="a4-table text-[10pt]">
-                <thead>
-                  <tr>
-                    <th className="w-10 text-center font-bold">NO</th>
-                    <th className="text-center font-bold">NAMA SISWA</th>
-                    <th className="w-20 text-center font-bold">KELAS</th>
-                    <th className="w-28 text-center font-bold">KEHADIRAN (H/I/S/A)</th>
-                    <th className="w-36 text-center font-bold">PARAF / KET</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {displayStudents.map((student, sIdx) => {
-                    const att = attendanceLookup[`${student.id}__${m.isoDate}`];
-                    const statusText = holiday ? 'LIBUR' : att?.status ?? '-';
-                    return (
-                      <tr key={student.id}>
-                        <td className="text-center font-medium tabular-nums">{sIdx + 1}</td>
-                        <td className="font-medium px-2">{student.nama}</td>
-                        <td className="text-center tabular-nums">{student.kelas}</td>
-                        <td className="text-center font-bold tracking-wider tabular-nums">
-                          {statusText}
-                        </td>
-                        <td className="text-center text-xs text-[#64748B]">
-                          {sIdx % 2 === 0 ? `${sIdx + 1}.` : ''}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                  {displayStudents.length === 0 && (
-                    <tr>
-                      <td colSpan={5} className="px-6 py-10 text-center text-sm text-[#64748B]">
-                        Belum ada siswa terdaftar dalam kelas pertemuan ini.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-
-              <div className="mt-8">
-                <OfficialSignatureFooter
-                  schoolProfile={schoolProfile}
-                  headmasterProfile={headmasterProfile}
-                  coachProfile={coachProfile}
-                  coachProfiles={coachProfiles}
-                  fallbackCoachLabel="Pembina Program"
-                  bulanTahun={bulanTahun}
-                  showTtdPng={showTtdPng}
-                />
-              </div>
-            </div>
+            <ProgramKhususMeetingPrintSheets
+              key={meetingKey}
+              meetingKey={meetingKey}
+              meeting={m}
+              meetingClassLabel={meetingClassLabel}
+              holiday={holiday}
+              isLastMeeting={isLastMeeting}
+              schoolProfile={schoolProfile}
+              ekstra={ekstra}
+              bulanTahun={bulanTahun}
+              monthLabel={monthLabel}
+              periodeLine={periodeLine}
+              displayStudents={displayStudents}
+              attendanceLookup={attendanceLookup}
+              coachProfile={coachProfile}
+              coachProfiles={coachProfiles}
+              headmasterProfile={headmasterProfile}
+              showTtdPng={showTtdPng}
+              onMeetingPageCount={handleMeetingPageCount}
+            />
           );
         })}
       </div>
@@ -1061,13 +1363,12 @@ export function StudentAttendancePrintDoc({
                   headmasterProfile={headmasterProfile}
                   coachProfile={coachProfile}
                   coachProfiles={coachProfiles}
-                  fallbackCoachLabel={
-                    ekstra.jenis === 'program_khusus'
-                      ? 'Pembina Program'
-                      : 'Pembina Ekstrakurikuler'
-                  }
+                  fallbackCoachLabel={`${getCoachRoleTitle(ekstra.jenis)} ${ekstra.nama_ekstra}`}
+                  overrideSingleCoachLabel={`${getCoachRoleTitle(ekstra.jenis)} ${ekstra.nama_ekstra}`}
+                  coachRoleTitle={getCoachRoleTitle(ekstra.jenis)}
                   bulanTahun={bulanTahun}
                   showTtdPng={showTtdPng}
+                  stackedHeadmasterWhenMultiCoach
                 />
               </div>
             )}
@@ -1213,9 +1514,9 @@ export function JournalPrintDoc({
             headmasterProfile={headmasterProfile}
             coachProfile={coachProfile}
             coachProfiles={coachProfiles}
-            fallbackCoachLabel={
-              ekstra.jenis === 'program_khusus' ? 'Pembina Program' : 'Pembina Ekstrakurikuler'
-            }
+            fallbackCoachLabel={`${getCoachRoleTitle(ekstra.jenis)} ${ekstra.nama_ekstra}`}
+            overrideSingleCoachLabel={`${getCoachRoleTitle(ekstra.jenis)} ${ekstra.nama_ekstra}`}
+            coachRoleTitle={getCoachRoleTitle(ekstra.jenis)}
             bulanTahun={entry.bulan_tahun || bulanTahun}
             showTtdPng={showTtdPng}
             compactMargin

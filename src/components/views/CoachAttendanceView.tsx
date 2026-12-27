@@ -1,15 +1,19 @@
-import { Check, CheckCheck, Eye, PencilLine, Save } from 'lucide-react';
+import { AlertTriangle, Check, CheckCheck, Eye, PencilLine, Save } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { A4ScaledPreview } from '@/src/components/ui/A4ScaledPreview';
 import { EkstraMonthToolbar } from '@/src/components/ui/EkstraMonthToolbar';
 import { CoachAttendancePrintDoc } from '@/src/components/ui/PrintDocuments';
 import { SupabaseErrorAlert } from '@/src/components/ui/SupabaseErrorAlert';
 import {
+  formatAssignedCoachesSummary,
   formatKelasScopeLabel,
   getAssignedClassesForCoach,
+  getCoachRoleTitle,
+  getSharedClassCoaches,
 } from '@/src/lib/classScope';
 import {
   fetchCoachAttendance,
+  fetchJournals,
   upsertCoachAttendanceBatch,
 } from '@/src/lib/dataService';
 import { downloadCoachAttendancePdf } from '@/src/lib/pdfExport';
@@ -23,6 +27,7 @@ import {
   CoachAttendance,
   DayNameId,
   Extracurricular,
+  JournalEntry,
   MantraProfile,
   SchoolHoliday,
   SchoolProfile,
@@ -76,15 +81,19 @@ export function CoachAttendanceView({
   const initialCached = cacheKey ? loadViewSnapshot<CoachAttendance[]>(cacheKey) : null;
 
   const [records, setRecords] = useState<CoachAttendance[]>(() => initialCached ?? []);
+  const [journals, setJournals] = useState<JournalEntry[]>([]);
+  const [journalsLoaded, setJournalsLoaded] = useState(false);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [journalWarning, setJournalWarning] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<'input' | 'preview'>('input');
 
   const isReadOnly = user.role === UserRole.KEPALA_SEKOLAH;
   const selectedEkstra = ekstras.find((e) => e.id === selectedEkstraId) ?? null;
+  const coachRoleTitle = getCoachRoleTitle(selectedEkstra?.jenis);
 
   const headmasterProfile = useMemo(
     () =>
@@ -163,15 +172,93 @@ export function CoachAttendanceView({
     return map;
   }, [records, coachProfile, selectedEkstra, user.user_id]);
 
+  const journalByCoachAndDate = useMemo(() => {
+    const map: Record<string, JournalEntry> = {};
+    journals.forEach((j) => {
+      map[`${j.pembina_id}__${j.tanggal}`] = j;
+    });
+    return map;
+  }, [journals]);
+
+  const hasSharedJournalForCoachAndDate = (
+    coach: MantraProfile | null | undefined,
+    isoDate: string
+  ): boolean => {
+    if (!coach) return false;
+    const shared = getSharedClassCoaches(coach, assignedCoaches, selectedEkstraId);
+    const ids = shared.length > 0 ? shared.map((c) => c.user_id) : [coach.user_id];
+    return ids.some((id) => Boolean(journalByCoachAndDate[`${id}__${isoDate}`]));
+  };
+
+  const effectiveAttendanceByCoachAndDate = useMemo(() => {
+    const map: Record<string, CoachAttendance> = { ...attendanceByCoachAndDate };
+    displayCoaches.forEach((coach) => {
+      const cId = coach?.user_id;
+      if (!cId) return;
+      activeMeetings.forEach((m) => {
+        const key = `${cId}__${m.isoDate}`;
+        if (hasSharedJournalForCoachAndDate(coach, m.isoDate) && !map[key]?.status_hadir) {
+          map[key] = {
+            id: map[key]?.id ?? `auto-${key}`,
+            ekstra_id: selectedEkstraId,
+            pembina_id: cId,
+            tanggal: m.isoDate,
+            bulan_tahun: bulanTahun,
+            status_hadir: true,
+            created_at: map[key]?.created_at ?? '',
+          };
+        }
+      });
+    });
+    return map;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    attendanceByCoachAndDate,
+    journalByCoachAndDate,
+    displayCoaches,
+    assignedCoaches,
+    activeMeetings,
+    selectedEkstraId,
+    bulanTahun,
+  ]);
+
+  const effectiveAttendanceMap = useMemo(() => {
+    const map: Record<string, CoachAttendance> = { ...attendanceMap };
+    const targetCoachId = coachProfile?.user_id || selectedEkstra?.pembina_id || user.user_id;
+    activeMeetings.forEach((m) => {
+      const key = `${targetCoachId}__${m.isoDate}`;
+      if (effectiveAttendanceByCoachAndDate[key]?.status_hadir) {
+        map[m.isoDate] = effectiveAttendanceByCoachAndDate[key];
+      }
+    });
+    return map;
+  }, [
+    attendanceMap,
+    activeMeetings,
+    coachProfile,
+    selectedEkstra,
+    user.user_id,
+    effectiveAttendanceByCoachAndDate,
+  ]);
+
+  const canCheckJournalForCoach = (pembinaId?: string): boolean => {
+    if (!pembinaId) return false;
+    if (user.role === UserRole.PEMBINA) return pembinaId === user.user_id;
+    return true;
+  };
+
   const userRef = useRef(user);
   userRef.current = user;
   const userEkstraKey = user.ekstra_ids.join(',');
+  const autoSyncedKeysRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     let cancelled = false;
     async function load() {
       if (!selectedEkstraId) {
         setRecords([]);
+        setJournals([]);
+        setJournalsLoaded(false);
         setLoading(false);
         return;
       }
@@ -185,10 +272,21 @@ export function CoachAttendanceView({
         setLoading(true);
       }
       setError(null);
+      setJournalWarning(null);
+      setJournalsLoaded(false);
       try {
-        const data = await fetchCoachAttendance(activeUser, selectedEkstraId, bulanTahun);
+        const [data, journalList] = await Promise.all([
+          fetchCoachAttendance(activeUser, selectedEkstraId, bulanTahun),
+          fetchJournals(activeUser, bulanTahun, selectedEkstraId, undefined, {
+            allowSharedEkstra: true,
+          }),
+        ]);
         if (cancelled) return;
         setRecords((prev) => (JSON.stringify(prev) === JSON.stringify(data) ? prev : data));
+        setJournals((prev) =>
+          JSON.stringify(prev) === JSON.stringify(journalList) ? prev : journalList
+        );
+        setJournalsLoaded(true);
         saveViewSnapshot(key, data);
       } catch (err) {
         if (!cancelled) {
@@ -210,17 +308,107 @@ export function CoachAttendanceView({
     return pembinaId === user.user_id;
   };
 
+  // Sinkronisasi otomatis ke database bila jurnal sudah terisi tetapi absen belum Hadir
+  useEffect(() => {
+    if (!journalsLoaded || isReadOnly || !selectedEkstraId) return;
+    const rowsToSync: Array<{
+      ekstra_id: string;
+      pembina_id: string;
+      tanggal: string;
+      bulan_tahun: string;
+      status_hadir: boolean;
+    }> = [];
+
+    displayCoaches.forEach((coach) => {
+      const cId = coach?.user_id;
+      if (!cId || !canEditCoach(cId)) return;
+      activeMeetings.forEach((m) => {
+        const key = `${cId}__${m.isoDate}`;
+        const syncKey = `${selectedEkstraId}__${key}`;
+        if (
+          hasSharedJournalForCoachAndDate(coach, m.isoDate) &&
+          !attendanceByCoachAndDate[key]?.status_hadir &&
+          !autoSyncedKeysRef.current.has(syncKey)
+        ) {
+          autoSyncedKeysRef.current.add(syncKey);
+          rowsToSync.push({
+            ekstra_id: selectedEkstraId,
+            pembina_id: cId,
+            tanggal: m.isoDate,
+            bulan_tahun: bulanTahun,
+            status_hadir: true,
+          });
+        }
+      });
+    });
+
+    if (rowsToSync.length === 0) return;
+    let cancelled = false;
+    upsertCoachAttendanceBatch(userRef.current, rowsToSync)
+      .then((updated) => {
+        if (cancelled) return;
+        setRecords((prev) => {
+          const merged = mergeCoachAttendanceRecords(prev, updated);
+          if (cacheKey) saveViewSnapshot(cacheKey, merged);
+          return merged;
+        });
+      })
+      .catch((err) => {
+        rowsToSync.forEach((r) => {
+          autoSyncedKeysRef.current.delete(`${r.ekstra_id}__${r.pembina_id}__${r.tanggal}`);
+        });
+        console.warn('Sinkronisasi otomatis absen dari jurnal gagal:', err);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    journalsLoaded,
+    isReadOnly,
+    selectedEkstraId,
+    bulanTahun,
+    displayCoaches,
+    activeMeetings,
+    journalByCoachAndDate,
+    attendanceByCoachAndDate,
+    cacheKey,
+  ]);
+
   const handleToggleDate = async (isoDate: string, targetPembinaId?: string) => {
     if (isReadOnly || !selectedEkstra || holidayByDate[isoDate]) return;
     const pembinaId =
       targetPembinaId || coachProfile?.user_id || selectedEkstra.pembina_id || user.user_id;
     if (!canEditCoach(pembinaId)) return;
 
+    const targetCoach = displayCoaches.find((c) => c?.user_id === pembinaId) ?? coachProfile;
+    const meeting = meetings.find((m) => m.isoDate === isoDate);
+    const hasJournal = hasSharedJournalForCoachAndDate(targetCoach, isoDate);
+    if (hasJournal) {
+      setJournalWarning(null);
+      setNotice(
+        `Kehadiran ${meeting ? `P${meeting.pertemuanKe} (${meeting.displayDate})` : isoDate} otomatis tercatat Hadir karena jurnal pertemuan ini sudah diisi.`
+      );
+      return;
+    }
+
     const current = Boolean(attendanceByCoachAndDate[`${pembinaId}__${isoDate}`]?.status_hadir);
+    if (!current && journalsLoaded && canCheckJournalForCoach(pembinaId)) {
+      const meetingLabel = meeting ? `P${meeting.pertemuanKe} (${meeting.displayDate})` : isoDate;
+      setNotice(null);
+      setError(null);
+      setJournalWarning(
+        `Peringatan: Jurnal pertemuan ${meetingLabel} belum diisi. Silakan isi jurnal terlebih dahulu agar daftar hadir ${coachRoleTitle.toLowerCase()} otomatis terisi Hadir.`
+      );
+      return;
+    }
+
     const nextValue = !current;
 
     setSaving(true);
     setNotice(null);
+    setJournalWarning(null);
     setError(null);
     try {
       const updated = await upsertCoachAttendanceBatch(user, [
@@ -237,7 +425,11 @@ export function CoachAttendanceView({
         if (cacheKey) saveViewSnapshot(cacheKey, merged);
         return merged;
       });
-      setNotice(nextValue ? 'Kehadiran pembina berhasil ditandai hadir.' : 'Status hadir dibatalkan.');
+      setNotice(
+        nextValue
+          ? `Kehadiran ${coachRoleTitle.toLowerCase()} ditandai hadir.`
+          : 'Status hadir dibatalkan.'
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal memperbarui absen.');
     } finally {
@@ -309,8 +501,8 @@ export function CoachAttendanceView({
         coachProfile,
         coachProfiles: assignedCoaches,
         headmasterProfile,
-        attendanceMap,
-        attendanceByCoachAndDate,
+        attendanceMap: effectiveAttendanceMap,
+        attendanceByCoachAndDate: effectiveAttendanceByCoachAndDate,
         showTtdPng,
       });
       setNotice(`PDF berhasil diunduh: ${fileName}`);
@@ -327,13 +519,13 @@ export function CoachAttendanceView({
       const cId = coach?.user_id;
       if (!cId) return;
       activeMeetings.forEach((m) => {
-        if (attendanceByCoachAndDate[`${cId}__${m.isoDate}`]?.status_hadir) {
+        if (effectiveAttendanceByCoachAndDate[`${cId}__${m.isoDate}`]?.status_hadir) {
           total += 1;
         }
       });
     });
     return total;
-  }, [displayCoaches, activeMeetings, attendanceByCoachAndDate]);
+  }, [displayCoaches, activeMeetings, effectiveAttendanceByCoachAndDate]);
 
   return (
     <div className="space-y-5">
@@ -389,6 +581,22 @@ export function CoachAttendanceView({
         </div>
       )}
 
+      {journalWarning && (
+        <div className="no-print flex items-start justify-between gap-3 rounded-lg border border-[#FDE68A] bg-[#FFFBEB] px-4 py-3 text-xs text-[#B45309]">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#D97706]" strokeWidth={1.75} />
+            <span className="leading-relaxed">{journalWarning}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setJournalWarning(null)}
+            className="shrink-0 text-[11px] font-semibold text-[#B45309] hover:underline"
+          >
+            Tutup
+          </button>
+        </div>
+      )}
+
       {!selectedEkstra ? (
         <div className="no-print rounded-xl border border-[#BAE6FD] bg-white p-10 text-center text-sm text-[#64748B]">
           Pilih ekstrakurikuler untuk melihat daftar hadir pembina.
@@ -401,11 +609,14 @@ export function CoachAttendanceView({
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#BAE6FD] px-6 py-4">
                 <div>
                   <h2 className="text-base font-semibold text-[#0F172A]">
-                    Absen Pembina — {selectedEkstra.nama_ekstra} (Kelas {effectiveKelasLabel})
+                    Absen {coachRoleTitle} — {selectedEkstra.nama_ekstra} (Kelas {effectiveKelasLabel})
                   </h2>
                   <p className="mt-0.5 text-xs text-[#64748B] tabular-nums">
-                    {displayCoaches.filter(Boolean).length > 1
-                      ? `${displayCoaches.filter(Boolean).length} pembina · `
+                    {assignedCoaches.length > 1
+                      ? `${formatAssignedCoachesSummary(assignedCoaches, selectedEkstraId, {
+                          includeClass: false,
+                          roleTitle: coachRoleTitle,
+                        })} · `
                       : coachProfile
                         ? `${coachProfile.nama} · `
                         : ''}
@@ -456,7 +667,7 @@ export function CoachAttendanceView({
                           NO
                         </th>
                         <th className="border border-[#BAE6FD] px-4 py-2.5 text-left min-w-[200px]">
-                          NAMA PEMBINA / PELATIH
+                          NAMA {coachRoleTitle.toUpperCase()}
                         </th>
                         {meetings.map((m) => {
                           const holiday = holidayByDate[m.isoDate];
@@ -490,8 +701,8 @@ export function CoachAttendanceView({
                         const rowEditable = canEditCoach(coach?.user_id);
                         const roleSubtitle =
                           displayCoaches.length > 1
-                            ? `Pembina ${coachIdx + 1}`
-                            : coach?.jabatan || '-';
+                            ? `${coachRoleTitle} ${coachIdx + 1}`
+                            : `${coachRoleTitle} ${selectedEkstra.nama_ekstra}`;
 
                         return (
                           <tr key={coach?.id || coachIdx}>
@@ -525,8 +736,9 @@ export function CoachAttendanceView({
                                   </td>
                                 );
                               }
+                              const hasJournal = hasSharedJournalForCoachAndDate(coach, m.isoDate);
                               const rec = coach?.user_id
-                                ? attendanceByCoachAndDate[`${coach.user_id}__${m.isoDate}`]
+                                ? effectiveAttendanceByCoachAndDate[`${coach.user_id}__${m.isoDate}`]
                                 : undefined;
                               const isPresent = Boolean(rec?.status_hadir);
                               return (
@@ -551,7 +763,9 @@ export function CoachAttendanceView({
                                           ) : (
                                             <Check className="h-5 w-5" strokeWidth={2} />
                                           )}
-                                          <span className="text-[11px] font-semibold">Hadir</span>
+                                          <span className="text-[11px] font-semibold leading-none">
+                                            {hasJournal ? 'Hadir · Jurnal' : 'Hadir'}
+                                          </span>
                                         </>
                                       ) : (
                                         <span className="text-[11px]">Belum hadir</span>
@@ -580,7 +794,9 @@ export function CoachAttendanceView({
                                           ) : (
                                             <Check className="h-5 w-5" strokeWidth={2} />
                                           )}
-                                          <span className="text-[11px] font-semibold">Hadir</span>
+                                          <span className="text-[11px] font-semibold leading-none">
+                                            {hasJournal ? 'Hadir · Jurnal' : 'Hadir'}
+                                          </span>
                                         </>
                                       ) : (
                                         <span className="text-[11px]">Klik Hadir</span>
@@ -613,8 +829,8 @@ export function CoachAttendanceView({
                 coachProfile={coachProfile}
                 coachProfiles={assignedCoaches}
                 headmasterProfile={headmasterProfile}
-                attendanceMap={attendanceMap}
-                attendanceByCoachAndDate={attendanceByCoachAndDate}
+                attendanceMap={effectiveAttendanceMap}
+                attendanceByCoachAndDate={effectiveAttendanceByCoachAndDate}
                 showTtdPng={showTtdPng}
               />
             </A4ScaledPreview>
@@ -633,8 +849,8 @@ export function CoachAttendanceView({
                 coachProfile={coachProfile}
                 coachProfiles={assignedCoaches}
                 headmasterProfile={headmasterProfile}
-                attendanceMap={attendanceMap}
-                attendanceByCoachAndDate={attendanceByCoachAndDate}
+                attendanceMap={effectiveAttendanceMap}
+                attendanceByCoachAndDate={effectiveAttendanceByCoachAndDate}
                 showTtdPng={showTtdPng}
               />
             </div>

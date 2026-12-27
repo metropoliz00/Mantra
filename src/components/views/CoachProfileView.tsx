@@ -1,10 +1,18 @@
-import { AlertTriangle, Calendar, CheckCircle2, Clock, Eye, EyeOff, Save } from 'lucide-react';
-import { FormEvent, useMemo, useState } from 'react';
+import { AlertTriangle, CheckCircle2, Eye, EyeOff, Save } from 'lucide-react';
+import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { SignatureUpload } from '@/src/components/ui/SignatureUpload';
 import { SupabaseErrorAlert } from '@/src/components/ui/SupabaseErrorAlert';
+import { parseClassScopeInput } from '@/src/lib/classScope';
 import { hashPassword } from '@/src/lib/crypto';
 import { saveProfile, saveProgramKhusus } from '@/src/lib/dataService';
-import { DAY_OPTIONS, DEFAULT_MENGAJI_MEETING_CLASSES, getDefaultBulanTahun, getMonthOptions } from '@/src/lib/schedule';
+import {
+  DAY_OPTIONS,
+  DEFAULT_MENGAJI_MEETING_CLASSES,
+  DEFAULT_MENGAJI_MEETING_DAYS,
+  getDefaultBulanTahun,
+  getMonthOptions,
+  getScheduleDays,
+} from '@/src/lib/schedule';
 import { DayNameId, Extracurricular, MantraProfile, UploadResult } from '@/src/types/mantra';
 
 interface CoachProfileViewProps {
@@ -44,6 +52,9 @@ export function CoachProfileView({
   const [meetingClasses, setMeetingClasses] = useState<Record<number, string>>(
     activeProg?.meeting_classes ?? { ...DEFAULT_MENGAJI_MEETING_CLASSES }
   );
+  const [meetingDays, setMeetingDays] = useState<Record<number, DayNameId>>(
+    activeProg?.meeting_days ?? { ...DEFAULT_MENGAJI_MEETING_DAYS }
+  );
   const [meetingDatesMap, setMeetingDatesMap] = useState<Record<string, Record<number, string>>>(
     activeProg?.meeting_dates ?? {}
   );
@@ -51,17 +62,32 @@ export function CoachProfileView({
   const [scheduleNotice, setScheduleNotice] = useState<string | null>(null);
   const [scheduleError, setScheduleError] = useState<string | null>(null);
 
-  useMemo(() => {
-    if (activeProg) {
-      setHariJadwalList(activeProg.hari_jadwal_list?.length ? activeProg.hari_jadwal_list : ['Senin', 'Kamis']);
-      setMeetingClasses(activeProg.meeting_classes ?? { ...DEFAULT_MENGAJI_MEETING_CLASSES });
-      setMeetingDatesMap(activeProg.meeting_dates ?? {});
-    }
-  }, [activeProg?.id]);
+  useEffect(() => {
+    if (!activeProg) return;
+    const days = getScheduleDays(activeProg);
+    setHariJadwalList(days.length ? days : ['Selasa', 'Kamis']);
+    setMeetingClasses(activeProg.meeting_classes ?? { ...DEFAULT_MENGAJI_MEETING_CLASSES });
+    setMeetingDays(activeProg.meeting_days ?? { ...DEFAULT_MENGAJI_MEETING_DAYS });
+    setMeetingDatesMap(activeProg.meeting_dates ?? {});
+  }, [activeProg]);
+
+  const meetingNumbers = useMemo(() => {
+    const classKeys = Object.keys(meetingClasses).map(Number).filter((n) => Number.isFinite(n) && n > 0);
+    const dayKeys = Object.keys(meetingDays).map(Number).filter((n) => Number.isFinite(n) && n > 0);
+    const maxKey = Math.max(0, ...classKeys, ...dayKeys);
+    const count =
+      activeProg?.target_pertemuan_bulan && activeProg.target_pertemuan_bulan > 0
+        ? Math.max(activeProg.target_pertemuan_bulan, maxKey)
+        : maxKey > 0
+          ? maxKey
+          : 8;
+    return Array.from({ length: count }, (_, i) => i + 1);
+  }, [activeProg?.target_pertemuan_bulan, meetingClasses, meetingDays]);
 
   const currentMonthDates = meetingDatesMap[bulanTahun] ?? {};
   const scheduledCount = Object.keys(currentMonthDates).filter((k) => Boolean(currentMonthDates[Number(k)])).length;
-  const isReached8 = scheduledCount >= 8;
+  const maxMeetings = meetingNumbers.length;
+  const isReachedLimit = scheduledCount >= maxMeetings;
 
   const toggleDay = (d: DayNameId) => {
     setHariJadwalList((prev) => {
@@ -95,17 +121,36 @@ export function CoachProfileView({
     setSavingSchedule(true);
 
     try {
+      const usedDays = new Set<DayNameId>();
+      const usedClasses = new Set<string>();
+      let hasAll = false;
+      meetingNumbers.forEach((pNum) => {
+        const d = meetingDays[pNum] ?? hariJadwalList[(pNum - 1) % hariJadwalList.length] ?? 'Selasa';
+        usedDays.add(d);
+        const cls = (meetingClasses[pNum] ?? '').trim();
+        if (!cls || cls.toLowerCase() === 'semua') {
+          hasAll = true;
+        } else {
+          parseClassScopeInput(cls).forEach((c) => usedClasses.add(c));
+        }
+      });
+      const derivedDays = DAY_OPTIONS.filter((d) => usedDays.has(d));
+      const derivedKelas = hasAll || usedClasses.size === 0
+        ? activeProg.kelas || 'Semua'
+        : Array.from(usedClasses).sort((a, b) => a.localeCompare(b, 'id', { numeric: true })).join(', ');
+
       await saveProgramKhusus(user, {
         id: activeProg.id,
         nama_program: activeProg.nama_ekstra,
-        kelas: activeProg.kelas,
+        kelas: derivedKelas,
         pembina_id: activeProg.pembina_id || user.user_id,
-        hari_jadwal: hariJadwalList[0] || 'Senin',
-        hari_jadwal_list: hariJadwalList,
-        target_pertemuan_bulan: activeProg.target_pertemuan_bulan || 8,
+        hari_jadwal: derivedDays[0] || hariJadwalList[0] || 'Selasa',
+        hari_jadwal_list: derivedDays.length > 0 ? derivedDays : hariJadwalList,
+        target_pertemuan_bulan: meetingNumbers.length,
         jam_pelaksanaan: activeProg.jam_pelaksanaan || '07:00 - 08:00',
         siswa_ids: activeProg.student_ids ?? [],
         meeting_classes: meetingClasses,
+        meeting_days: meetingDays,
         meeting_dates: meetingDatesMap,
       });
 
@@ -204,12 +249,12 @@ export function CoachProfileView({
 
           {activeProg && (
             <form onSubmit={handleSaveSchedule} className="space-y-5">
-              {/* Peringatan 8 Pertemuan */}
-              {isReached8 && (
+              {/* Peringatan Batas Pertemuan */}
+              {isReachedLimit && (
                 <div className="flex items-center gap-2.5 rounded-lg border border-[#FCD34D] bg-[#FEF3C7] px-4 py-3 text-xs text-[#92400E]">
                   <AlertTriangle className="h-4 w-4 shrink-0 text-[#D97706]" strokeWidth={2} />
                   <span>
-                    Peringatan: Target atau batas maksimal 8 pertemuan dalam 1 bulan telah tercapai ({scheduledCount} pertemuan dijadwalkan).
+                    Target {maxMeetings} pertemuan dalam 1 bulan telah tercapai ({scheduledCount} pertemuan dijadwalkan).
                   </span>
                 </div>
               )}
@@ -259,19 +304,19 @@ export function CoachProfileView({
                 </div>
               </div>
 
-              {/* Pengaturan P1 - P8 Kelas & Tanggal */}
+              {/* Pengaturan Hari, Kelas & Tanggal per Pertemuan */}
               <div className="rounded-xl border border-[#BAE6FD] bg-[#F8FDFF] p-4 space-y-3">
                 <div>
                   <h3 className="text-xs font-semibold text-[#0C4A6E]">
-                    Jadwal Pertemuan & Kelas (P1 s.d. P8)
+                    Jadwal Pertemuan, Hari & Kelas (P1 s.d. P{meetingNumbers.length})
                   </h3>
                   <p className="text-[11px] text-[#64748B]">
-                    Tentukan tanggal pasti dan kelas peserta untuk setiap pertemuan di bulan terpilih. Sistem akan menolak jika tanggal bentrok dengan program lain.
+                    Atur hari, kelas peserta, dan tanggal pasti untuk setiap pertemuan di bulan terpilih. Sistem akan menolak jika tanggal bentrok dengan program lain.
                   </p>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {[1, 2, 3, 4, 5, 6, 7, 8].map((pNum) => (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {meetingNumbers.map((pNum) => (
                     <div
                       key={pNum}
                       className="rounded-lg border border-[#BAE6FD] bg-white p-3 space-y-2 shadow-2xs"
@@ -279,20 +324,35 @@ export function CoachProfileView({
                       <div className="flex items-center justify-between text-xs font-semibold text-[#0369A1]">
                         <span>Pertemuan ke-{pNum}</span>
                         <span className="text-[11px] text-[#64748B] tabular-nums">
-                          {currentMonthDates[pNum] ? `Terjadwal: ${currentMonthDates[pNum]}` : 'Belum diatur'}
+                          {currentMonthDates[pNum] ? `Terjadwal: ${currentMonthDates[pNum]}` : 'Sesuai hari'}
                         </span>
                       </div>
                       <div className="grid grid-cols-2 gap-2">
                         <div>
                           <label className="mb-1 block text-[10px] font-medium text-[#475569]">
-                            Tanggal (YYYY-MM-DD)
+                            Hari
                           </label>
-                          <input
-                            type="date"
-                            value={currentMonthDates[pNum] ?? ''}
-                            onChange={(e) => handleDateChange(pNum, e.target.value)}
+                          <select
+                            value={
+                              meetingDays[pNum] ??
+                              hariJadwalList[(pNum - 1) % hariJadwalList.length] ??
+                              'Selasa'
+                            }
+                            onChange={(e) => {
+                              const val = e.target.value as DayNameId;
+                              setMeetingDays((prev) => ({
+                                ...prev,
+                                [pNum]: val,
+                              }));
+                            }}
                             className="w-full rounded border border-[#BAE6FD] bg-white px-2 py-1 text-xs text-[#0F172A]"
-                          />
+                          >
+                            {DAY_OPTIONS.map((day) => (
+                              <option key={day} value={day}>
+                                {day}
+                              </option>
+                            ))}
+                          </select>
                         </div>
                         <div>
                           <label className="mb-1 block text-[10px] font-medium text-[#475569]">
@@ -300,7 +360,7 @@ export function CoachProfileView({
                           </label>
                           <input
                             type="text"
-                            value={meetingClasses[pNum] ?? (pNum % 2 !== 0 ? '3, 4' : '5, 6')}
+                            value={meetingClasses[pNum] ?? activeProg.kelas ?? 'Semua'}
                             onChange={(e) => {
                               const val = e.target.value;
                               setMeetingClasses((prev) => ({
@@ -309,6 +369,17 @@ export function CoachProfileView({
                               }));
                             }}
                             placeholder="3, 4"
+                            className="w-full rounded border border-[#BAE6FD] bg-white px-2 py-1 text-xs text-[#0F172A]"
+                          />
+                        </div>
+                        <div className="col-span-2">
+                          <label className="mb-1 block text-[10px] font-medium text-[#475569]">
+                            Tanggal Spesifik (Opsional)
+                          </label>
+                          <input
+                            type="date"
+                            value={currentMonthDates[pNum] ?? ''}
+                            onChange={(e) => handleDateChange(pNum, e.target.value)}
                             className="w-full rounded border border-[#BAE6FD] bg-white px-2 py-1 text-xs text-[#0F172A]"
                           />
                         </div>

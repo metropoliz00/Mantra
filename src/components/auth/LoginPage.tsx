@@ -35,14 +35,14 @@ export function LoginPage({ schoolProfile, sessionNotice, onLoginSuccess }: Logi
 
   return (
     <div className="relative flex min-h-screen flex-col items-center justify-between overflow-hidden bg-gradient-to-br from-[#0284C7] via-[#38BDF8] to-[#E0F2FE] px-4 py-8 sm:px-6">
-      {/* Latar foto sekolah lembut + atmosfer biru langit glassmorph */}
+      {/* Latar ilustrasi siswa SD + atmosfer biru langit glassmorph */}
       <img
         src={LOGIN_CAMPUS_PHOTO}
-        alt="Lingkungan sekolah kegiatan ekstrakurikuler"
+        alt="Ilustrasi siswa SD mengikuti kegiatan ekstrakurikuler"
         referrerPolicy="no-referrer"
-        className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-20 mix-blend-luminosity"
+        className="pointer-events-none absolute inset-0 h-full w-full object-cover object-bottom opacity-30"
       />
-      <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-[#0369A1]/75 via-[#0EA5E9]/45 to-[#F0F9FF]/80" />
+      <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-[#0369A1]/35 via-[#0EA5E9]/15 to-[#F0F9FF]/35" />
 
       {/* Orbs cahaya halus untuk kedalaman frosted glass */}
       <div
@@ -63,7 +63,7 @@ export function LoginPage({ schoolProfile, sessionNotice, onLoginSuccess }: Logi
 
       {/* Kartu Login Glassmorphism Elegan */}
       <main className="relative z-10 w-full max-w-[440px]">
-        <div className="rounded-3xl border border-white/75 bg-white/62 p-8 shadow-[0_24px_64px_-16px_rgba(3,105,161,0.3)] backdrop-blur-2xl sm:p-10">
+        <div className="rounded-3xl border border-white/80 bg-white/78 p-8 shadow-[0_24px_64px_-16px_rgba(3,105,161,0.32)] backdrop-blur-xl sm:p-10">
           {/* Header Rata Tengah */}
           <div className="mb-8 text-center">
             <h1 className="text-3xl font-bold tracking-[0.14em] text-[#0C4A6E]">
@@ -107,7 +107,7 @@ export function LoginPage({ schoolProfile, sessionNotice, onLoginSuccess }: Logi
               </label>
               <div className="relative">
                 <User
-                  className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#0284C7]"
+                  className="pointer-events-none absolute left-3.5 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-[#0284C7]"
                   strokeWidth={1.75}
                 />
                 <input
@@ -132,7 +132,7 @@ export function LoginPage({ schoolProfile, sessionNotice, onLoginSuccess }: Logi
               </label>
               <div className="relative">
                 <Lock
-                  className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#0284C7]"
+                  className="pointer-events-none absolute left-3.5 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-[#0284C7]"
                   strokeWidth={1.75}
                 />
                 <input
@@ -149,7 +149,7 @@ export function LoginPage({ schoolProfile, sessionNotice, onLoginSuccess }: Logi
                   type="button"
                   onClick={() => setShowPassword((prev) => !prev)}
                   aria-label={showPassword ? 'Sembunyikan password' : 'Tampilkan password'}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-[#475569] transition-colors hover:text-[#0284C7]"
+                  className="absolute right-3 top-1/2 z-10 -translate-y-1/2 text-[#475569] transition-colors hover:text-[#0284C7]"
                 >
                   {showPassword ? (
                     <EyeOff className="h-4 w-4" strokeWidth={1.75} />

@@ -1,8 +1,18 @@
 import { Extracurricular, MantraProfile } from '@/src/types/mantra';
 
 /**
- * Mengambil daftar kelas yang diampu seorang pembina pada suatu ekstrakurikuler.
- * Mengembalikan array kosong `[]` apabila pembina mengampu seluruh kelas.
+ * Mengembalikan istilah resmi penanggung jawab berdasarkan jenis kegiatan:
+ * Program Khusus -> "Pembina", Ekstrakurikuler -> "Pelatih".
+ */
+export function getCoachRoleTitle(
+  jenis?: Extracurricular['jenis'] | null
+): 'Pembina' | 'Pelatih' {
+  return jenis === 'program_khusus' ? 'Pembina' : 'Pelatih';
+}
+
+/**
+ * Mengambil daftar kelas yang diampu seorang pembina/pelatih pada suatu kegiatan.
+ * Mengembalikan array kosong `[]` apabila mengampu seluruh kelas.
  */
 export function getAssignedClassesForCoach(
   profile: MantraProfile | null | undefined,
@@ -88,4 +98,196 @@ export function getCoachEkstraDisplayLabel(
     return `${ekstra.nama_ekstra} (Kelas ${classes.join(', ')})`;
   }
   return `${ekstra.nama_ekstra} (Semua Kelas)`;
+}
+
+/**
+ * Kunci normalisasi cakupan kelas seorang pembina pada suatu ekstra/program.
+ * Kelas kosong dianggap '__ALL__' (Semua Kelas).
+ */
+export function getCoachClassScopeKey(
+  profile: MantraProfile,
+  ekstraId: string
+): string {
+  const classes = getAssignedClassesForCoach(profile, ekstraId);
+  if (classes.length === 0) return '__ALL__';
+  return classes
+    .map((c) => c.trim().toUpperCase())
+    .sort((a, b) => a.localeCompare(b, 'id', { numeric: true }))
+    .join('|');
+}
+
+/**
+ * Memformat daftar pembina suatu ekstra/program.
+ * Bila ada beberapa pembina yang mengampu kelas yang sama, kelompok tersebut
+ * ditulis sebagai "Pembina 1/Pembina 2" (dan seterusnya).
+ */
+export function formatAssignedCoachesSummary(
+  coaches: MantraProfile[],
+  ekstraId: string,
+  options?: { includeClass?: boolean; roleTitle?: 'Pembina' | 'Pelatih' }
+): string {
+  if (coaches.length === 0) return '';
+  const includeClass = options?.includeClass ?? true;
+  const roleTitle = options?.roleTitle ?? 'Pembina';
+
+  const groups: Array<{
+    key: string;
+    classes: string[];
+    indices: number[];
+    coaches: MantraProfile[];
+  }> = [];
+  const groupByKey = new Map<string, (typeof groups)[number]>();
+
+  coaches.forEach((coach, idx) => {
+    const key = getCoachClassScopeKey(coach, ekstraId);
+    const existing = groupByKey.get(key);
+    if (existing) {
+      existing.indices.push(idx + 1);
+      existing.coaches.push(coach);
+    } else {
+      const next = {
+        key,
+        classes: getAssignedClassesForCoach(coach, ekstraId),
+        indices: [idx + 1],
+        coaches: [coach],
+      };
+      groupByKey.set(key, next);
+      groups.push(next);
+    }
+  });
+
+  return groups
+    .map((group) => {
+      if (group.coaches.length > 1) {
+        const label = group.indices.map((n) => `${roleTitle} ${n}`).join('/');
+        if (includeClass && group.classes.length > 0) {
+          return `${label} (${group.classes.join(', ')})`;
+        }
+        return label;
+      }
+      const single = group.coaches[0];
+      if (includeClass && group.classes.length > 0) {
+        return `${single.nama} (${group.classes.join(', ')})`;
+      }
+      return single.nama;
+    })
+    .join(' · ');
+}
+
+/**
+ * Label singkat untuk pembina aktif pada konteks suatu ekstra/program.
+ * Jika berbagi kelas yang sama dengan pembina lain, tulis "Pembina 1/Pembina 2".
+ */
+export function formatActiveCoachLabel(
+  activeCoach: MantraProfile | null | undefined,
+  allCoaches: MantraProfile[],
+  ekstraId: string,
+  roleTitle: 'Pembina' | 'Pelatih' = 'Pembina'
+): string {
+  if (!activeCoach) return '';
+  if (allCoaches.length > 1) {
+    const activeKey = getCoachClassScopeKey(activeCoach, ekstraId);
+    const sharedIndices: number[] = [];
+    allCoaches.forEach((c, idx) => {
+      if (getCoachClassScopeKey(c, ekstraId) === activeKey) {
+        sharedIndices.push(idx + 1);
+      }
+    });
+    if (sharedIndices.length > 1) {
+      return sharedIndices.map((n) => `${roleTitle} ${n}`).join('/');
+    }
+  }
+  return activeCoach.nama;
+}
+
+/**
+ * Mengembalikan seluruh pembina/pelatih pada suatu ekstra/program yang
+ * mengampu cakupan kelas yang sama dengan `activeCoach`.
+ */
+export function getSharedClassCoaches(
+  activeCoach: MantraProfile | null | undefined,
+  allCoaches: MantraProfile[],
+  ekstraId: string
+): MantraProfile[] {
+  if (!activeCoach) return [];
+  const activeKey = getCoachClassScopeKey(activeCoach, ekstraId);
+  const matched = allCoaches.filter(
+    (c) => getCoachClassScopeKey(c, ekstraId) === activeKey
+  );
+  return matched.length > 0 ? matched : [activeCoach];
+}
+
+export interface CoachClassGroup {
+  value: string; // representative coach user_id
+  label: string;
+  classText: string;
+  memberUserIds: string[];
+  coaches: MantraProfile[];
+  indices: number[]; // 1-based coach indices
+}
+
+/**
+ * Mengelompokkan pembina/pelatih berdasarkan cakupan kelas yang sama.
+ * Jika 2+ akun mengampu kelas yang sama, digabung menjadi 1 opsi:
+ * "Pelatih 1/Pelatih 2 — Kelas [...]" atau "Pembina 1/Pembina 2 — Kelas [...]".
+ */
+export function groupCoachesByClassScope(
+  coaches: MantraProfile[],
+  ekstraId: string,
+  roleTitle: 'Pembina' | 'Pelatih' = 'Pembina'
+): CoachClassGroup[] {
+  const groups: CoachClassGroup[] = [];
+  const byKey = new Map<string, CoachClassGroup>();
+
+  coaches.forEach((coach, idx) => {
+    const key = getCoachClassScopeKey(coach, ekstraId);
+    const existing = byKey.get(key);
+    if (existing) {
+      existing.memberUserIds.push(coach.user_id);
+      existing.coaches.push(coach);
+      existing.indices.push(idx + 1);
+      existing.label = `${existing.indices
+        .map((n) => `${roleTitle} ${n}`)
+        .join('/')} — ${existing.classText}`;
+    } else {
+      const classes = getAssignedClassesForCoach(coach, ekstraId);
+      const classText = classes.length > 0 ? `Kelas ${classes.join(', ')}` : 'Semua Kelas';
+      const next: CoachClassGroup = {
+        value: coach.user_id,
+        label: `${coach.nama} — ${classText}`,
+        classText,
+        memberUserIds: [coach.user_id],
+        coaches: [coach],
+        indices: [idx + 1],
+      };
+      byKey.set(key, next);
+      groups.push(next);
+    }
+  });
+
+  return groups;
+}
+
+/**
+ * Label opsi dropdown pemilih pembina pada toolbar.
+ * Bila beberapa pembina mengampu kelas yang sama, tampilkan sebagai "Pembina 1" / "Pembina 2".
+ */
+export function getCoachSwitcherOptionLabel(
+  coach: MantraProfile,
+  coachIdx: number,
+  allCoaches: MantraProfile[],
+  ekstraId: string,
+  roleTitle: 'Pembina' | 'Pelatih' = 'Pembina'
+): string {
+  const classes = getAssignedClassesForCoach(coach, ekstraId);
+  const classText = classes.length > 0 ? `Kelas ${classes.join(', ')}` : 'Semua Kelas';
+  const myKey = getCoachClassScopeKey(coach, ekstraId);
+  const sharesSameClass = allCoaches.some(
+    (other, otherIdx) =>
+      otherIdx !== coachIdx && getCoachClassScopeKey(other, ekstraId) === myKey
+  );
+  if (sharesSameClass) {
+    return `${roleTitle} ${coachIdx + 1} — ${classText}`;
+  }
+  return `${coach.nama} — ${classText}`;
 }

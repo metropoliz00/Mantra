@@ -108,7 +108,10 @@ export function buildMeetingDateFromIso(
 
 export type ScheduleInput =
   | DayNameId
-  | Pick<Extracurricular, 'hari_jadwal' | 'hari_jadwal_list' | 'target_pertemuan_bulan'>;
+  | Pick<
+      Extracurricular,
+      'hari_jadwal' | 'hari_jadwal_list' | 'target_pertemuan_bulan' | 'meeting_days' | 'meeting_dates'
+    >;
 
 export function extractScheduleDays(raw: unknown): DayNameId[] {
   const cleaned = String(raw ?? '')
@@ -147,7 +150,8 @@ export function encodeProgramSchedule(
   days: DayNameId[],
   targetPertemuanBulan?: number,
   meetingClasses?: Record<number, string>,
-  meetingDates?: Record<string, Record<number, string>>
+  meetingDates?: Record<string, Record<number, string>>,
+  meetingDays?: Record<number, DayNameId>
 ): string {
   const uniqueDays = DAY_OPTIONS.filter((d) => days.includes(d));
   const safeDays = uniqueDays.length > 0 ? uniqueDays : (['Selasa'] as DayNameId[]);
@@ -158,14 +162,23 @@ export function encodeProgramSchedule(
   }
   if (meetingClasses && Object.keys(meetingClasses).length > 0) {
     const serialized = Object.entries(meetingClasses)
+      .sort(([a], [b]) => Number(a) - Number(b))
       .map(([k, v]) => `${k}:${v}`)
       .join(';');
     result = `${result}|mc:${serialized}`;
+  }
+  if (meetingDays && Object.keys(meetingDays).length > 0) {
+    const serialized = Object.entries(meetingDays)
+      .sort(([a], [b]) => Number(a) - Number(b))
+      .map(([k, v]) => `${k}:${v}`)
+      .join(';');
+    result = `${result}|mh:${serialized}`;
   }
   if (meetingDates && Object.keys(meetingDates).length > 0) {
     const monthEntries = Object.entries(meetingDates)
       .map(([ym, pMap]) => {
         const pStr = Object.entries(pMap)
+          .sort(([a], [b]) => Number(a) - Number(b))
           .map(([k, v]) => `${k}:${v}`)
           .join(',');
         return `${ym}:${pStr}`;
@@ -183,10 +196,31 @@ export function extractMeetingClasses(raw: unknown): Record<number, string> | un
   const parts = match[1].split(';');
   const map: Record<number, string> = {};
   for (const part of parts) {
-    const [kStr, vStr] = part.split(':');
-    const num = Number(kStr);
+    const sepIdx = part.indexOf(':');
+    if (sepIdx === -1) continue;
+    const num = Number(part.slice(0, sepIdx));
+    const vStr = part.slice(sepIdx + 1).trim();
     if (Number.isFinite(num) && vStr) {
-      map[num] = vStr.trim();
+      map[num] = vStr;
+    }
+  }
+  return Object.keys(map).length > 0 ? map : undefined;
+}
+
+export function extractMeetingDays(raw: unknown): Record<number, DayNameId> | undefined {
+  const str = String(raw ?? '');
+  const match = str.match(/\|mh:([^|]+)/);
+  if (!match) return undefined;
+  const parts = match[1].split(';');
+  const map: Record<number, DayNameId> = {};
+  for (const part of parts) {
+    const sepIdx = part.indexOf(':');
+    if (sepIdx === -1) continue;
+    const num = Number(part.slice(0, sepIdx));
+    const rawDay = part.slice(sepIdx + 1).trim();
+    const matchedDay = DAY_OPTIONS.find((d) => d.toLowerCase() === rawDay.toLowerCase());
+    if (Number.isFinite(num) && matchedDay) {
+      map[num] = matchedDay;
     }
   }
   return Object.keys(map).length > 0 ? map : undefined;
@@ -199,18 +233,23 @@ export function extractMeetingDates(raw: unknown): Record<string, Record<number,
   const monthGroups = match[1].split(';');
   const result: Record<string, Record<number, string>> = {};
   for (const group of monthGroups) {
-    const [ym, pList] = group.split(':');
+    const sepIdx = group.indexOf(':');
+    if (sepIdx === -1) continue;
+    const ym = group.slice(0, sepIdx).trim();
+    const pList = group.slice(sepIdx + 1).trim();
     if (!ym || !pList) continue;
     const pMap: Record<number, string> = {};
     for (const item of pList.split(',')) {
-      const [kStr, dateStr] = item.split(':');
-      const num = Number(kStr);
+      const itemSep = item.indexOf(':');
+      if (itemSep === -1) continue;
+      const num = Number(item.slice(0, itemSep));
+      const dateStr = item.slice(itemSep + 1).trim();
       if (Number.isFinite(num) && dateStr) {
-        pMap[num] = dateStr.trim();
+        pMap[num] = dateStr;
       }
     }
     if (Object.keys(pMap).length > 0) {
-      result[ym.trim()] = pMap;
+      result[ym] = pMap;
     }
   }
   return Object.keys(result).length > 0 ? result : undefined;
@@ -245,14 +284,94 @@ export function getScheduledMeetingsForMonth(
   const month = Number(monthStr);
   if (!year || month < 1 || month > 12) return [];
 
-  const daysList = getScheduleDays(hariJadwalOrEkstra);
-  const targetDayIndexSet = new Set(daysList.map((d) => DAY_NAME_TO_JS_INDEX[d] ?? 6));
+  const daysInMonth = new Date(year, month, 0).getDate();
+  const meetingDays =
+    typeof hariJadwalOrEkstra === 'string' ? undefined : hariJadwalOrEkstra.meeting_days;
+  const explicitDatesForMonth =
+    typeof hariJadwalOrEkstra === 'string'
+      ? undefined
+      : hariJadwalOrEkstra.meeting_dates?.[bulanTahun];
   const targetLimit =
     typeof hariJadwalOrEkstra === 'string'
       ? undefined
       : hariJadwalOrEkstra.target_pertemuan_bulan;
 
-  const daysInMonth = new Date(year, month, 0).getDate();
+  // Jika program memiliki jadwal hari per pertemuan (meeting_days),
+  // petakan tiap pertemuan ke tanggal sesuai hari yang dipilih secara berurutan.
+  if (meetingDays && Object.keys(meetingDays).length > 0) {
+    const sortedKeys = Object.keys(meetingDays)
+      .map(Number)
+      .filter((n) => Number.isFinite(n) && n > 0)
+      .sort((a, b) => a - b);
+    const totalCount =
+      targetLimit && targetLimit > 0 ? targetLimit : sortedKeys[sortedKeys.length - 1] ?? 0;
+    const daysList = getScheduleDays(hariJadwalOrEkstra);
+    const usedIsoDates = new Set<string>();
+    const results: MeetingDate[] = [];
+    let cursorDay = 1;
+
+    for (let pNum = 1; pNum <= totalCount; pNum++) {
+      // 1. Prioritaskan tanggal eksplisit jika sudah diset untuk bulan & pertemuan ini
+      const explicitIso = explicitDatesForMonth?.[pNum];
+      if (
+        explicitIso &&
+        /^\d{4}-\d{2}-\d{2}$/.test(explicitIso) &&
+        explicitIso.startsWith(`${bulanTahun}-`) &&
+        !usedIsoDates.has(explicitIso)
+      ) {
+        usedIsoDates.add(explicitIso);
+        const dayNum = Number(explicitIso.slice(8, 10));
+        if (dayNum >= cursorDay) cursorDay = dayNum + 1;
+        results.push(buildMeetingDateFromIso(explicitIso, pNum));
+        continue;
+      }
+
+      // 2. Cari tanggal berikutnya dalam bulan yang sesuai dengan hari pertemuan ini
+      const targetDayName =
+        meetingDays[pNum] ?? daysList[(pNum - 1) % daysList.length] ?? 'Selasa';
+      const targetJsDay = DAY_NAME_TO_JS_INDEX[targetDayName] ?? 2;
+      let pickedDay: number | null = null;
+
+      for (let d = cursorDay; d <= daysInMonth; d++) {
+        const dt = new Date(year, month - 1, d);
+        const iso = `${year}-${pad2(month)}-${pad2(d)}`;
+        if (dt.getDay() === targetJsDay && !usedIsoDates.has(iso)) {
+          pickedDay = d;
+          break;
+        }
+      }
+
+      // Fallback jika cursor melewati akhir bulan namun masih ada tanggal hari sama yang belum dipakai
+      if (pickedDay === null) {
+        for (let d = 1; d <= daysInMonth; d++) {
+          const dt = new Date(year, month - 1, d);
+          const iso = `${year}-${pad2(month)}-${pad2(d)}`;
+          if (dt.getDay() === targetJsDay && !usedIsoDates.has(iso)) {
+            pickedDay = d;
+            break;
+          }
+        }
+      }
+
+      if (pickedDay !== null) {
+        const iso = `${year}-${pad2(month)}-${pad2(pickedDay)}`;
+        usedIsoDates.add(iso);
+        if (pickedDay >= cursorDay) cursorDay = pickedDay + 1;
+        results.push(buildMeetingDateFromIso(iso, pNum));
+      }
+    }
+
+    return results.sort((a, b) => a.isoDate.localeCompare(b.isoDate)).map((m, idx) => ({
+      ...m,
+      pertemuanKe:
+        sortedKeys.length > 0 && explicitDatesForMonth
+          ? m.pertemuanKe
+          : m.pertemuanKe || idx + 1,
+    }));
+  }
+
+  const daysList = getScheduleDays(hariJadwalOrEkstra);
+  const targetDayIndexSet = new Set(daysList.map((d) => DAY_NAME_TO_JS_INDEX[d] ?? 6));
   const meetings: MeetingDate[] = [];
 
   for (let day = 1; day <= daysInMonth; day++) {
@@ -411,10 +530,29 @@ export const DEFAULT_MENGAJI_MEETING_CLASSES: Record<number, string> = {
   8: '5, 6',
 };
 
+export const DEFAULT_MENGAJI_MEETING_DAYS: Record<number, DayNameId> = {
+  1: 'Selasa',
+  2: 'Kamis',
+  3: 'Selasa',
+  4: 'Kamis',
+  5: 'Selasa',
+  6: 'Kamis',
+  7: 'Selasa',
+  8: 'Kamis',
+};
+
 export function getMeetingClass(ekstra: Extracurricular, pertemuanKe: number): string {
   if (ekstra.meeting_classes && ekstra.meeting_classes[pertemuanKe]) {
     return ekstra.meeting_classes[pertemuanKe];
   }
   return ekstra.kelas || 'Semua';
+}
+
+export function getMeetingDay(ekstra: Extracurricular, pertemuanKe: number): DayNameId {
+  if (ekstra.meeting_days && ekstra.meeting_days[pertemuanKe]) {
+    return ekstra.meeting_days[pertemuanKe];
+  }
+  const days = getScheduleDays(ekstra);
+  return days[(pertemuanKe - 1) % days.length] ?? ekstra.hari_jadwal ?? 'Selasa';
 }
 

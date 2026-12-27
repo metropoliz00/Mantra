@@ -15,8 +15,11 @@ import { EkstraMonthToolbar } from '@/src/components/ui/EkstraMonthToolbar';
 import { JournalPrintDoc } from '@/src/components/ui/PrintDocuments';
 import { SupabaseErrorAlert } from '@/src/components/ui/SupabaseErrorAlert';
 import {
+  formatActiveCoachLabel,
   formatKelasScopeLabel,
   getAssignedClassesForCoach,
+  getCoachRoleTitle,
+  getSharedClassCoaches,
   parseClassScopeInput,
   studentMatchesAssignedClasses,
 } from '@/src/lib/classScope';
@@ -24,6 +27,7 @@ import {
   fetchJournals,
   fetchStudentAttendance,
   fetchStudentsByEkstra,
+  upsertCoachAttendanceBatch,
   upsertJournal,
 } from '@/src/lib/dataService';
 import { compressAndUploadJournalPhoto, formatBytes } from '@/src/lib/imageUpload';
@@ -134,8 +138,18 @@ export function JournalView({
     );
   }, [assignedCoaches, effectiveCoachId, selectedEkstra, user]);
 
+  const sharedCoaches = useMemo(
+    () => getSharedClassCoaches(coachProfile, assignedCoaches, selectedEkstraId),
+    [coachProfile, assignedCoaches, selectedEkstraId]
+  );
+  const sharedCoachIds = useMemo(
+    () => sharedCoaches.map((c) => c.user_id).filter(Boolean),
+    [sharedCoaches]
+  );
+  const sharedCoachIdsKey = [...sharedCoachIds].sort().join('|');
+
   const cacheKey = selectedEkstraId
-    ? `journal:${user.user_id}:${selectedEkstraId}:${bulanTahun}:${coachProfile?.user_id || ''}`
+    ? `journal:${user.user_id}:${selectedEkstraId}:${bulanTahun}:${sharedCoachIdsKey || coachProfile?.user_id || ''}`
     : '';
   const initialCached = cacheKey ? loadViewSnapshot<JournalViewSnapshot>(cacheKey) : null;
 
@@ -205,6 +219,9 @@ export function JournalView({
   assignedClassesRef.current = assignedClasses;
   const assignedClassesKey = assignedClasses.join('|');
 
+  const sharedCoachIdsRef = useRef(sharedCoachIds);
+  sharedCoachIdsRef.current = sharedCoachIds;
+
   useEffect(() => {
     let cancelled = false;
     async function load() {
@@ -217,10 +234,9 @@ export function JournalView({
       }
       const activeUser = userRef.current;
       const activeClasses = assignedClassesRef.current;
-      const targetPembinaId =
-        activeUser.role === UserRole.PEMBINA ? activeUser.user_id : coachProfile?.user_id;
+      const activeSharedIds = sharedCoachIdsRef.current;
       const key = `journal:${activeUser.user_id}:${selectedEkstraId}:${bulanTahun}:${
-        targetPembinaId || ''
+        sharedCoachIdsKey || coachProfile?.user_id || ''
       }`;
       const cached = loadViewSnapshot<JournalViewSnapshot>(key);
       if (cached) {
@@ -244,18 +260,36 @@ export function JournalView({
       setError(null);
       try {
         const [jList, aList, sList] = await Promise.all([
-          fetchJournals(activeUser, bulanTahun, selectedEkstraId, targetPembinaId),
+          fetchJournals(activeUser, bulanTahun, selectedEkstraId, undefined, {
+            allowSharedEkstra: true,
+            pembinaIds: activeSharedIds.length > 0 ? activeSharedIds : undefined,
+          }),
           fetchStudentAttendance(activeUser, selectedEkstraId, bulanTahun),
           fetchStudentsByEkstra(activeUser, selectedEkstraId, activeClasses),
         ]);
         if (cancelled) return;
-        setJournals((prev) => (JSON.stringify(prev) === JSON.stringify(jList) ? prev : jList));
+        // 1 jurnal per tanggal untuk kelompok kelas yang sama (siapa dulu yang mengisi, itu yang dipakai)
+        const dedupedByDate: JournalEntry[] = [];
+        const seenDates = new Set<string>();
+        [...jList]
+          .sort((a, b) => (a.created_at || '').localeCompare(b.created_at || ''))
+          .forEach((j) => {
+            if (!seenDates.has(j.tanggal)) {
+              seenDates.add(j.tanggal);
+              dedupedByDate.push(j);
+            }
+          });
+        dedupedByDate.sort((a, b) => a.tanggal.localeCompare(b.tanggal));
+
+        setJournals((prev) =>
+          JSON.stringify(prev) === JSON.stringify(dedupedByDate) ? prev : dedupedByDate
+        );
         setStudentAttendance((prev) =>
           JSON.stringify(prev) === JSON.stringify(aList) ? prev : aList
         );
         setStudents((prev) => (JSON.stringify(prev) === JSON.stringify(sList) ? prev : sList));
         saveViewSnapshot<JournalViewSnapshot>(key, {
-          journals: jList,
+          journals: dedupedByDate,
           studentAttendance: aList,
           students: sList,
         });
@@ -278,6 +312,7 @@ export function JournalView({
     selectedEkstraId,
     bulanTahun,
     coachProfile?.user_id,
+    sharedCoachIdsKey,
     assignedClassesKey,
   ]);
 
@@ -459,14 +494,38 @@ export function JournalView({
         is_tambahan: modal.isTambahan,
       });
 
-      const targetPembinaId =
-        user.role === UserRole.PEMBINA ? user.user_id : coachProfile?.user_id;
-      const refreshed = await fetchJournals(
-        user,
-        bulanTahun,
-        selectedEkstra.id,
-        targetPembinaId
-      );
+      if (user.role === UserRole.ADMIN && sharedCoachIds.length > 1) {
+        try {
+          await upsertCoachAttendanceBatch(
+            user,
+            sharedCoachIds.map((id) => ({
+              ekstra_id: selectedEkstra.id,
+              pembina_id: id,
+              tanggal: modal.tanggal,
+              bulan_tahun: targetBulan,
+              status_hadir: true,
+            }))
+          );
+        } catch (err) {
+          console.warn('Gagal menandai hadir seluruh pembina/pelatih sekelas:', err);
+        }
+      }
+
+      const rawRefreshed = await fetchJournals(user, bulanTahun, selectedEkstra.id, undefined, {
+        allowSharedEkstra: true,
+        pembinaIds: sharedCoachIds.length > 0 ? sharedCoachIds : undefined,
+      });
+      const refreshed: JournalEntry[] = [];
+      const seenDates = new Set<string>();
+      [...rawRefreshed]
+        .sort((a, b) => (a.created_at || '').localeCompare(b.created_at || ''))
+        .forEach((j) => {
+          if (!seenDates.has(j.tanggal)) {
+            seenDates.add(j.tanggal);
+            refreshed.push(j);
+          }
+        });
+      refreshed.sort((a, b) => a.tanggal.localeCompare(b.tanggal));
       setJournals(refreshed);
       if (cacheKey) {
         saveViewSnapshot<JournalViewSnapshot>(cacheKey, {
@@ -476,7 +535,10 @@ export function JournalView({
         });
       }
       onJournalsChanged?.();
-      setNotice(`Jurnal pertemuan ke-${modal.pertemuanKe} (${dateInfo.displayDate}) berhasil disimpan.`);
+      const roleLabel = getCoachRoleTitle(selectedEkstra.jenis).toLowerCase();
+      setNotice(
+        `Jurnal pertemuan ke-${modal.pertemuanKe} (${dateInfo.displayDate}) berhasil disimpan. Daftar hadir ${roleLabel} otomatis terisi Hadir.`
+      );
       setModal(null);
     } catch (err) {
       setModalError(err instanceof Error ? err.message : 'Gagal menyimpan jurnal.');
@@ -590,7 +652,14 @@ export function JournalView({
                 Daftar Pertemuan — {selectedEkstra.nama_ekstra} Kelas {effectiveKelasLabel} ({getMonthYearLabel(bulanTahun)})
               </h2>
               <p className="text-xs text-[#64748B] tabular-nums">
-                {coachProfile ? `${coachProfile.nama} · ` : ''}
+                {coachProfile
+                  ? `${formatActiveCoachLabel(
+                      coachProfile,
+                      assignedCoaches,
+                      selectedEkstraId,
+                      getCoachRoleTitle(selectedEkstra?.jenis)
+                    )} · `
+                  : ''}
                 {sortedAllJournals.length} jurnal terisi dari {scheduledMeetings.length} jadwal
                 otomatis (setiap {formatScheduleDaysLabel(selectedEkstra)}
                 {selectedEkstra.target_pertemuan_bulan
@@ -660,6 +729,15 @@ export function JournalView({
                               {existing.keterangan && existing.keterangan !== '-'
                                 ? ` · ${existing.keterangan}`
                                 : ''}
+                              {sharedCoaches.length > 1 &&
+                                (() => {
+                                  const authorIdx = assignedCoaches.findIndex(
+                                    (c) => c.user_id === existing.pembina_id
+                                  );
+                                  if (authorIdx < 0) return null;
+                                  const roleTitle = getCoachRoleTitle(selectedEkstra.jenis);
+                                  return ` · Diisi ${roleTitle} ${authorIdx + 1}`;
+                                })()}
                             </div>
                           </div>
                         </div>
@@ -883,7 +961,14 @@ export function JournalView({
                   {selectedEkstra.jam_pelaksanaan
                     ? ` · Jam ${selectedEkstra.jam_pelaksanaan}`
                     : ''}
-                  {coachProfile ? ` · ${coachProfile.nama}` : ''}
+                  {coachProfile
+                    ? ` · ${formatActiveCoachLabel(
+                        coachProfile,
+                        assignedCoaches,
+                        selectedEkstraId,
+                        getCoachRoleTitle(selectedEkstra?.jenis)
+                      )}`
+                    : ''}
                 </p>
               </div>
               <button
@@ -1074,13 +1159,10 @@ export function JournalView({
 
               {/* WAJIB Upload Foto Dokumentasi */}
               <div className="space-y-2.5">
-                <div className="flex items-center justify-between">
+                <div>
                   <label className="text-xs font-medium text-[#0F172A]">
                     Foto Dokumentasi Kegiatan <span className="text-[#DC2626]">* (Wajib)</span>
                   </label>
-                  <span className="text-[11px] text-[#64748B]">
-                    Kompresi otomatis WebP max 1600px (kualitas 0.82)
-                  </span>
                 </div>
 
                 <div className="overflow-hidden rounded-xl border border-[#BAE6FD] bg-[#F0F9FF]">

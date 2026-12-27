@@ -48,7 +48,8 @@ export interface Extracurricular {
   jam_pelaksanaan?: string; // contoh: "07:00 - 08:30"
   source?: 'sagara' | 'mantra';
   student_ids?: string[]; // daftar siswa SAGARA untuk Program Khusus
-  meeting_classes?: Record<number, string>; // pertemuanKe (1..8) -> kelas
+  meeting_classes?: Record<number, string>; // pertemuanKe (1..N) -> kelas
+  meeting_days?: Record<number, DayNameId>; // pertemuanKe (1..N) -> hari
   meeting_dates?: Record<string, Record<number, string>>; // bulanTahun (YYYY-MM) -> pertemuanKe -> YYYY-MM-DD
 }
 

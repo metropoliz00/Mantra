@@ -7,7 +7,11 @@ import {
   getMonthYearLabel,
   getMeetingClass,
 } from '@/src/lib/schedule';
-import { parseClassScopeInput, studentMatchesAssignedClasses } from '@/src/lib/classScope';
+import {
+  getCoachRoleTitle,
+  parseClassScopeInput,
+  studentMatchesAssignedClasses,
+} from '@/src/lib/classScope';
 import {
   AttendanceStatus,
   CoachAttendance,
@@ -156,7 +160,7 @@ function resolveEffectiveCoaches(
   return [null];
 }
 
-function drawUnderlinedText(
+function drawSignatureName(
   doc: jsPDF,
   text: string,
   centerX: number,
@@ -172,9 +176,6 @@ function drawUnderlinedText(
     }
   }
   doc.text(text, centerX, y, { align: 'center' });
-  const textWidth = doc.getTextWidth(text);
-  doc.setLineWidth(0.3);
-  doc.line(centerX - textWidth / 2, y + 0.8, centerX + textWidth / 2, y + 0.8);
   if (fontSize !== baseFontSize) {
     doc.setFontSize(baseFontSize);
   }
@@ -191,9 +192,12 @@ function drawOfficialSignatureFooter(
     coachProfile?: MantraProfile | null;
     coachProfiles?: MantraProfile[];
     fallbackCoachLabel?: string;
+    overrideSingleCoachLabel?: string;
+    coachRoleTitle?: 'Pembina' | 'Pelatih';
     bulanTahun: string;
     showTtdPng: boolean;
     compactMargin?: boolean;
+    stackedHeadmasterWhenMultiCoach?: boolean;
   }
 ): void {
   const {
@@ -203,10 +207,13 @@ function drawOfficialSignatureFooter(
     coachImgs,
     coachProfile,
     coachProfiles,
-    fallbackCoachLabel = 'Pembina Ekstrakurikuler',
+    fallbackCoachLabel = 'Pelatih Ekstrakurikuler',
+    overrideSingleCoachLabel,
+    coachRoleTitle = 'Pembina',
     bulanTahun,
     showTtdPng,
     compactMargin = false,
+    stackedHeadmasterWhenMultiCoach = false,
   } = options;
 
   const effectiveCoaches = resolveEffectiveCoaches(coachProfiles, coachProfile);
@@ -238,9 +245,14 @@ function drawOfficialSignatureFooter(
     doc.text('Kepala Sekolah', leftCenterX, y + 5.2, { align: 'center' });
 
     doc.text(`${kota}, ${tanggalAkhir}`, rightCenterX, y, { align: 'center' });
-    doc.text(singleCoach?.jabatan || fallbackCoachLabel, rightCenterX, y + 5.2, {
-      align: 'center',
-    });
+    doc.text(
+      overrideSingleCoachLabel || singleCoach?.jabatan || fallbackCoachLabel,
+      rightCenterX,
+      y + 5.2,
+      {
+        align: 'center',
+      }
+    );
 
     const sigTopY = y + 8;
     const sigBoxW = 42;
@@ -272,17 +284,95 @@ function drawOfficialSignatureFooter(
 
     const nameY = sigTopY + sigBoxH + 5;
     doc.setFont('times', 'bold');
-    drawUnderlinedText(doc, schoolProfile.nama_kepala_sekolah || '-', leftCenterX, nameY, 78);
-    drawUnderlinedText(doc, singleCoach?.nama || '-', rightCenterX, nameY, 78);
+    drawSignatureName(doc, schoolProfile.nama_kepala_sekolah || '-', leftCenterX, nameY, 78);
+    drawSignatureName(doc, singleCoach?.nama || '-', rightCenterX, nameY, 78);
 
     doc.setFont('times', 'normal');
-    doc.text(`NIP. ${schoolProfile.nip_kepala_sekolah || '-'}`, leftCenterX, nameY + 5, {
+    doc.text(`NIP ${schoolProfile.nip_kepala_sekolah || '-'}`, leftCenterX, nameY + 5, {
       align: 'center',
     });
     return;
   }
 
   if (effectiveCoaches.length === 2) {
+    if (stackedHeadmasterWhenMultiCoach) {
+      let y = startY;
+      const neededHeight = compactMargin ? 78 : 88;
+      if (y + neededHeight > PAGE_HEIGHT - MARGIN_BOTTOM) {
+        doc.addPage();
+        y = MARGIN_TOP + 10;
+      }
+
+      const printableW = PAGE_WIDTH - MARGIN_LEFT - MARGIN_RIGHT;
+      const leftCenterX = MARGIN_LEFT + printableW * 0.25;
+      const rightCenterX = MARGIN_LEFT + printableW * 0.75;
+      const centerPageX = PAGE_WIDTH / 2;
+      const sigBoxW = 42;
+      const sigBoxH = 20;
+
+      doc.setFont('times', 'normal');
+      doc.setFontSize(11);
+      doc.setTextColor(0, 0, 0);
+
+      // Penanggalan di tengah atas
+      doc.text(`${kota}, ${tanggalAkhir}`, centerPageX, y, { align: 'center' });
+
+      const coachLabelY = y + 6.5;
+      doc.text(`${coachRoleTitle} 1`, leftCenterX, coachLabelY, { align: 'center' });
+      doc.text(`${coachRoleTitle} 2`, rightCenterX, coachLabelY, { align: 'center' });
+
+      const coachSigTopY = coachLabelY + 2.5;
+      [leftCenterX, rightCenterX].forEach((cx, idx) => {
+        const img = resolvedCoachImgs[idx];
+        if (showTtdPng && img) {
+          const fitted = fitWithinBox(img.width, img.height, sigBoxW, sigBoxH);
+          doc.addImage(
+            img.dataUrl,
+            'PNG',
+            cx - fitted.w / 2,
+            coachSigTopY + (sigBoxH - fitted.h) / 2,
+            fitted.w,
+            fitted.h
+          );
+        }
+      });
+
+      const coachNameY = coachSigTopY + sigBoxH + 4.8;
+      doc.setFont('times', 'bold');
+      drawSignatureName(doc, effectiveCoaches[0]?.nama || '-', leftCenterX, coachNameY, 78);
+      drawSignatureName(doc, effectiveCoaches[1]?.nama || '-', rightCenterX, coachNameY, 78);
+
+      // Kepala Sekolah turun ke bawah di tengah
+      const headY = coachNameY + (compactMargin ? 9 : 11);
+      doc.setFont('times', 'normal');
+      doc.setFontSize(11);
+      doc.text('Mengetahui,', centerPageX, headY, { align: 'center' });
+      doc.text('Kepala Sekolah', centerPageX, headY + 5, { align: 'center' });
+
+      const headSigTopY = headY + 7.5;
+      if (showTtdPng && headmasterImg) {
+        const fitted = fitWithinBox(headmasterImg.width, headmasterImg.height, sigBoxW, sigBoxH);
+        doc.addImage(
+          headmasterImg.dataUrl,
+          'PNG',
+          centerPageX - fitted.w / 2,
+          headSigTopY + (sigBoxH - fitted.h) / 2,
+          fitted.w,
+          fitted.h
+        );
+      }
+
+      const headNameY = headSigTopY + sigBoxH + 4.8;
+      doc.setFont('times', 'bold');
+      drawSignatureName(doc, schoolProfile.nama_kepala_sekolah || '-', centerPageX, headNameY, 90);
+      doc.setFont('times', 'normal');
+      doc.setFontSize(10.5);
+      doc.text(`NIP ${schoolProfile.nip_kepala_sekolah || '-'}`, centerPageX, headNameY + 5, {
+        align: 'center',
+      });
+      return;
+    }
+
     let y = startY;
     const neededHeight = 52;
     if (y + neededHeight > PAGE_HEIGHT - MARGIN_BOTTOM) {
@@ -302,10 +392,10 @@ function drawOfficialSignatureFooter(
     doc.text('Mengetahui,', colCenters[0], y, { align: 'center' });
     doc.text('Kepala Sekolah', colCenters[0], y + 5, { align: 'center' });
 
-    // Kolom 2 & 3: Pembina 1 & Pembina 2
-    doc.text('Pembina 1', colCenters[1], y + 5, { align: 'center' });
+    // Kolom 2 & 3: Pembina/Pelatih 1 & 2
+    doc.text(`${coachRoleTitle} 1`, colCenters[1], y + 5, { align: 'center' });
     doc.text(`${kota}, ${tanggalAkhir}`, colCenters[2], y, { align: 'center' });
-    doc.text('Pembina 2', colCenters[2], y + 5, { align: 'center' });
+    doc.text(`${coachRoleTitle} 2`, colCenters[2], y + 5, { align: 'center' });
 
     const sigTopY = y + 7.5;
     if (showTtdPng && headmasterImg) {
@@ -337,13 +427,13 @@ function drawOfficialSignatureFooter(
 
     const nameY = sigTopY + sigBoxH + 4.8;
     doc.setFont('times', 'bold');
-    drawUnderlinedText(doc, schoolProfile.nama_kepala_sekolah || '-', colCenters[0], nameY, 54);
-    drawUnderlinedText(doc, effectiveCoaches[0]?.nama || '-', colCenters[1], nameY, 54);
-    drawUnderlinedText(doc, effectiveCoaches[1]?.nama || '-', colCenters[2], nameY, 54);
+    drawSignatureName(doc, schoolProfile.nama_kepala_sekolah || '-', colCenters[0], nameY, 54);
+    drawSignatureName(doc, effectiveCoaches[0]?.nama || '-', colCenters[1], nameY, 54);
+    drawSignatureName(doc, effectiveCoaches[1]?.nama || '-', colCenters[2], nameY, 54);
 
     doc.setFont('times', 'normal');
     doc.setFontSize(10);
-    doc.text(`NIP. ${schoolProfile.nip_kepala_sekolah || '-'}`, colCenters[0], nameY + 4.8, {
+    doc.text(`NIP ${schoolProfile.nip_kepala_sekolah || '-'}`, colCenters[0], nameY + 4.8, {
       align: 'center',
     });
     return;
@@ -353,7 +443,8 @@ function drawOfficialSignatureFooter(
   const colsPerRow = effectiveCoaches.length >= 4 ? 4 : 3;
   const coachRowCount = Math.ceil(effectiveCoaches.length / colsPerRow);
   const coachBlockStep = compactMargin ? 35 : 38;
-  const neededHeight = coachRowCount * coachBlockStep + 42;
+  const dateHeaderOffset = stackedHeadmasterWhenMultiCoach ? 6.5 : 0;
+  const neededHeight = dateHeaderOffset + coachRowCount * coachBlockStep + 42;
   let y = startY;
   if (y + neededHeight > PAGE_HEIGHT - MARGIN_BOTTOM) {
     doc.addPage();
@@ -366,6 +457,13 @@ function drawOfficialSignatureFooter(
 
   doc.setTextColor(0, 0, 0);
 
+  if (stackedHeadmasterWhenMultiCoach) {
+    doc.setFont('times', 'normal');
+    doc.setFontSize(10.5);
+    doc.text(`${kota}, ${tanggalAkhir}`, PAGE_WIDTH / 2, y, { align: 'center' });
+    y += dateHeaderOffset;
+  }
+
   for (let rowIdx = 0; rowIdx < coachRowCount; rowIdx++) {
     const startIdx = rowIdx * colsPerRow;
     const rowItems = effectiveCoaches.slice(startIdx, startIdx + colsPerRow);
@@ -375,16 +473,18 @@ function drawOfficialSignatureFooter(
     rowItems.forEach((coach, localIdx) => {
       const globalIdx = startIdx + localIdx;
       const centerX = MARGIN_LEFT + colW * (localIdx + 0.5);
-      const isTopRight = rowIdx === 0 && localIdx === rowItems.length - 1;
+      const isTopRight =
+        !stackedHeadmasterWhenMultiCoach && rowIdx === 0 && localIdx === rowItems.length - 1;
 
       doc.setFont('times', 'normal');
       doc.setFontSize(10);
       if (isTopRight) {
         doc.text(`${kota}, ${tanggalAkhir}`, centerX, rowY, { align: 'center' });
       }
-      doc.text(`Pembina ${globalIdx + 1}`, centerX, rowY + 4.6, { align: 'center' });
+      const labelY = stackedHeadmasterWhenMultiCoach ? rowY : rowY + 4.6;
+      doc.text(`${coachRoleTitle} ${globalIdx + 1}`, centerX, labelY, { align: 'center' });
 
-      const sigTopY = rowY + 6.5;
+      const sigTopY = labelY + 2;
       const img = resolvedCoachImgs[globalIdx];
       if (showTtdPng && img) {
         const fitted = fitWithinBox(img.width, img.height, sigBoxW, sigBoxH);
@@ -400,7 +500,7 @@ function drawOfficialSignatureFooter(
 
       const nameY = sigTopY + sigBoxH + 4.2;
       doc.setFont('times', 'bold');
-      drawUnderlinedText(doc, coach?.nama || '-', centerX, nameY, colW - 6);
+      drawSignatureName(doc, coach?.nama || '-', centerX, nameY, colW - 6);
     });
   }
 
@@ -426,10 +526,10 @@ function drawOfficialSignatureFooter(
 
   const headNameY = headSigTopY + sigBoxH + 4.4;
   doc.setFont('times', 'bold');
-  drawUnderlinedText(doc, schoolProfile.nama_kepala_sekolah || '-', centerPageX, headNameY, 90);
+  drawSignatureName(doc, schoolProfile.nama_kepala_sekolah || '-', centerPageX, headNameY, 90);
   doc.setFont('times', 'normal');
   doc.setFontSize(10);
-  doc.text(`NIP. ${schoolProfile.nip_kepala_sekolah || '-'}`, centerPageX, headNameY + 4.6, {
+  doc.text(`NIP ${schoolProfile.nip_kepala_sekolah || '-'}`, centerPageX, headNameY + 4.6, {
     align: 'center',
   });
 }
@@ -504,10 +604,13 @@ export async function downloadCoachAttendancePdf(params: {
     ),
   ]);
 
+  const coachRoleTitle = getCoachRoleTitle(ekstra.jenis);
+  const singleCoachLabel = `${coachRoleTitle} ${ekstra.nama_ekstra}`;
+
   let y = drawDocumentHeader(
     doc,
     [
-      'DAFTAR HADIR PEMBINA',
+      `DAFTAR HADIR ${coachRoleTitle.toUpperCase()}`,
       `${ekstra.jenis === 'program_khusus' ? 'PROGRAM KHUSUS' : 'EKSTRAKULIKULER'} ${ekstra.nama_ekstra} KELAS ${activeKelas}`,
       schoolProfile.nama_sekolah,
     ],
@@ -558,13 +661,11 @@ export async function downloadCoachAttendancePdf(params: {
     }),
   ];
 
-  const fallbackCoachLabel =
-    ekstra.jenis === 'program_khusus' ? 'Pembina Program' : 'Pembina Ekstrakurikuler';
   const bodyRows: RowInput[] = effectiveCoaches.map((coach, coachIdx) => {
     const coachImg = coachImgs[coachIdx] ?? null;
     const roleSubtitle = hasMultipleCoaches
-      ? `Pembina ${coachIdx + 1}`
-      : coach?.jabatan || fallbackCoachLabel;
+      ? `${coachRoleTitle} ${coachIdx + 1}`
+      : singleCoachLabel;
 
     const meetingCells: Array<
       | string
@@ -711,7 +812,9 @@ export async function downloadCoachAttendancePdf(params: {
     coachImgs,
     coachProfile,
     coachProfiles,
-    fallbackCoachLabel,
+    fallbackCoachLabel: singleCoachLabel,
+    overrideSingleCoachLabel: singleCoachLabel,
+    coachRoleTitle,
     bulanTahun,
     showTtdPng,
   });
@@ -797,7 +900,7 @@ export async function downloadStudentAttendancePdf(params: {
         doc,
         [
           'DAFTAR HADIR SISWA',
-          `PROGRAM KHUSUS ${ekstra.nama_ekstra} — KELAS ${meetingClassLabel}`,
+          `PROGRAM KHUSUS ${ekstra.nama_ekstra} KELAS ${meetingClassLabel}`,
           schoolProfile.nama_sekolah,
         ],
         schoolProfile
@@ -815,39 +918,76 @@ export async function downloadStudentAttendancePdf(params: {
           { content: 'NAMA SISWA', styles: { halign: 'center' as const } },
           { content: 'KELAS', styles: { halign: 'center' as const } },
           { content: 'KEHADIRAN (H/I/S/A)', styles: { halign: 'center' as const } },
-          { content: 'PARAF / KET', styles: { halign: 'center' as const } },
+          { content: 'KET', styles: { halign: 'center' as const } },
         ],
       ];
 
       const bodyRows: RowInput[] = displayStudents.map((student, sIdx) => {
         const att = attendanceLookup[`${student.id}__${m.isoDate}`];
         const statusText = holiday ? 'LIBUR' : att?.status ?? '-';
+        let noteText = '';
+        if (holiday) noteText = holiday.keterangan || 'Hari Libur';
+        else if (att?.status === AttendanceStatus.HADIR) noteText = 'Hadir';
+        else if (att?.status === AttendanceStatus.IZIN) noteText = 'Izin';
+        else if (att?.status === AttendanceStatus.SAKIT) noteText = 'Sakit';
+        else if (att?.status === AttendanceStatus.ALPA) noteText = 'Alpa';
         return [
           String(sIdx + 1),
           student.nama,
           student.kelas,
           statusText,
-          sIdx % 2 === 0 ? `${sIdx + 1}.` : '',
+          noteText,
         ];
       });
 
       if (bodyRows.length === 0) {
-        bodyRows.push(['-', 'Belum ada siswa terdaftar dalam kelas pertemuan ini.', '-', '-', '-']);
+        bodyRows.push(['-', 'Belum ada siswa terdaftar dalam kelas pertemuan ini.', '-', '-', '']);
       }
 
+      const meetingStartPage = doc.getNumberOfPages();
       autoTable(doc, {
         startY: y,
+        margin: { top: MARGIN_TOP + 8, left: MARGIN_LEFT, right: MARGIN_RIGHT, bottom: MARGIN_BOTTOM },
         head: headRows,
         body: bodyRows,
+        showHead: 'everyPage',
         theme: 'grid',
-        styles: { font: 'times', fontSize: 10, cellPadding: 2.2, textColor: [0, 0, 0] },
-        headStyles: { fillColor: [240, 240, 240], textColor: [0, 0, 0], fontStyle: 'bold', halign: 'center' },
+        styles: {
+          font: 'times',
+          fontSize: 10,
+          cellPadding: 2.2,
+          textColor: [0, 0, 0],
+          lineColor: [0, 0, 0],
+          lineWidth: 0.25,
+          valign: 'middle',
+        },
+        headStyles: {
+          fillColor: [255, 255, 255],
+          textColor: [0, 0, 0],
+          fontStyle: 'bold',
+          halign: 'center',
+        },
         columnStyles: {
           0: { cellWidth: 12, halign: 'center' },
-          1: { cellWidth: 80 },
-          2: { cellWidth: 20, halign: 'center' },
-          3: { cellWidth: 35, halign: 'center', fontStyle: 'bold' },
-          4: { cellWidth: 33, halign: 'center' },
+          1: { cellWidth: 78 },
+          2: { cellWidth: 22, halign: 'center' },
+          3: { cellWidth: 34, halign: 'center', fontStyle: 'bold' },
+          4: { cellWidth: 36, halign: 'center' },
+        },
+        didDrawPage: () => {
+          const currentPage = doc.getNumberOfPages();
+          if (currentPage > meetingStartPage) {
+            doc.setFont('times', 'bold');
+            doc.setFontSize(9);
+            doc.setTextColor(0, 0, 0);
+            doc.text(
+              `DAFTAR HADIR SISWA — ${ekstra.nama_ekstra.toUpperCase()} KELAS ${meetingClassLabel} (P${m.pertemuanKe} · ${m.displayDate})`,
+              MARGIN_LEFT,
+              MARGIN_TOP + 3
+            );
+            doc.setLineWidth(0.2);
+            doc.line(MARGIN_LEFT, MARGIN_TOP + 4.5, PAGE_WIDTH - MARGIN_RIGHT, MARGIN_TOP + 4.5);
+          }
         },
       });
 
@@ -858,9 +998,12 @@ export async function downloadStudentAttendancePdf(params: {
         coachImgs,
         coachProfile,
         coachProfiles,
-        fallbackCoachLabel: 'Pembina Program',
+        fallbackCoachLabel: `Pembina ${ekstra.nama_ekstra}`,
+        overrideSingleCoachLabel: `Pembina ${ekstra.nama_ekstra}`,
+        coachRoleTitle: 'Pembina',
         bulanTahun,
         showTtdPng,
+        stackedHeadmasterWhenMultiCoach: true,
       });
     }
 
@@ -1078,9 +1221,12 @@ export async function downloadStudentAttendancePdf(params: {
     coachImgs,
     coachProfile,
     coachProfiles,
-    fallbackCoachLabel: 'Pembina Ekstrakurikuler',
+    fallbackCoachLabel: `${getCoachRoleTitle(ekstra.jenis)} ${ekstra.nama_ekstra}`,
+    overrideSingleCoachLabel: `${getCoachRoleTitle(ekstra.jenis)} ${ekstra.nama_ekstra}`,
+    coachRoleTitle: getCoachRoleTitle(ekstra.jenis),
     bulanTahun,
     showTtdPng,
+    stackedHeadmasterWhenMultiCoach: true,
   });
 
   const classSuffix = buildKelasFileSuffix(kelasLabel, ekstra.kelas);
@@ -1269,8 +1415,9 @@ export async function downloadJournalPdf(params: {
       coachImgs,
       coachProfile,
       coachProfiles,
-      fallbackCoachLabel:
-        ekstra.jenis === 'program_khusus' ? 'Pembina Program' : 'Pembina Ekstrakurikuler',
+      fallbackCoachLabel: `${getCoachRoleTitle(ekstra.jenis)} ${ekstra.nama_ekstra}`,
+      overrideSingleCoachLabel: `${getCoachRoleTitle(ekstra.jenis)} ${ekstra.nama_ekstra}`,
+      coachRoleTitle: getCoachRoleTitle(ekstra.jenis),
       bulanTahun: entry.bulan_tahun || bulanTahun,
       showTtdPng,
       compactMargin: true,

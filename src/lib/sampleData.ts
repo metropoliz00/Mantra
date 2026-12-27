@@ -14,7 +14,7 @@ import {
   UserRole,
 } from '@/src/types/mantra';
 
-export const LOGIN_CAMPUS_PHOTO = '/src/assets/images/login_school_campus_1798277816736.jpg';
+export const LOGIN_CAMPUS_PHOTO = '/src/assets/images/login_siswa_sd_v2_1798343436901.jpg';
 export const SAMPLE_PRAMUKA_PHOTO = '/src/assets/images/jurnal_pramuka_activity_1798277815615.jpg';
 export const SAMPLE_FUTSAL_PHOTO = '/src/assets/images/jurnal_futsal_activity_1798277816099.jpg';
 export const SAMPLE_PASKIBRA_PHOTO = '/src/assets/images/jurnal_paskibra_activity_1798277817164.jpg';
