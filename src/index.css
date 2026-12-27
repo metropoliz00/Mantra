@@ -81,6 +81,16 @@ body {
   vertical-align: middle;
 }
 
+.a4-table-student th,
+.a4-table-student td {
+  padding: 3px 4px;
+}
+
+.a4-table-student-compact th,
+.a4-table-student-compact td {
+  padding: 2px 2px;
+}
+
 .a4-page-break {
   page-break-after: always;
   break-after: page;

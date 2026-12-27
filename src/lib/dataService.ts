@@ -526,11 +526,6 @@ export async function fetchSchoolProfile(): Promise<SchoolProfile> {
         payload.address ?? payload.jalan ?? payload.alamat ?? ''
       ).trim();
 
-      const desaLabel = desa
-        ? /^(desa|kel(\.|urahan)?)\b/i.test(desa)
-          ? desa
-          : `Desa ${desa}`
-        : '';
       const kecLabel = kecamatan
         ? /^kec(\.|amatan)?\b/i.test(kecamatan)
           ? kecamatan
@@ -542,19 +537,9 @@ export async function fetchSchoolProfile(): Promise<SchoolProfile> {
           : `Kabupaten ${kabupaten}`
         : '';
 
-      const wilayahParts = [desaLabel, kecLabel, kabLabel].filter(Boolean);
-      const isRawRedundantWithDesa =
-        !rawAlamat ||
-        (desa && rawAlamat.toLowerCase() === desa.toLowerCase()) ||
-        (desaLabel && rawAlamat.toLowerCase() === desaLabel.toLowerCase()) ||
-        (desaLabel && rawAlamat.toLowerCase().includes(desaLabel.toLowerCase()));
-
+      const wilayahParts = [kecLabel, kabLabel].filter(Boolean);
       const formattedAlamat =
-        wilayahParts.length > 0
-          ? isRawRedundantWithDesa
-            ? wilayahParts.join(', ')
-            : [rawAlamat, ...wilayahParts].join(', ')
-          : rawAlamat || '-';
+        wilayahParts.length > 0 ? wilayahParts.join(', ') : rawAlamat || '-';
 
       return {
         id: String((preferredRow as { id?: string }).id ?? 'school_profile'),

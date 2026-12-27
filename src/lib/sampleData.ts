@@ -104,7 +104,7 @@ export const SAMPLE_SCHOOL_PROFILE: SchoolProfile = {
   id: 'sekolah-1',
   nama_sekolah: 'UPT SD NEGERI REMEN 2',
   kota_kecamatan: 'Tuban',
-  alamat: 'Desa Remen, Kecamatan Jenu, Kabupaten Tuban',
+  alamat: 'Kecamatan Jenu, Kabupaten Tuban',
   nama_kepala_sekolah: 'Nurhariadji, S.Pd',
   nip_kepala_sekolah: '196701161994031012',
   tahun_ajaran: '2026/2027',

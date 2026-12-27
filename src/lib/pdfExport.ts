@@ -47,6 +47,36 @@ function sanitizeFileSegment(raw: string): string {
     .replace(/^_+|_+$/g, '');
 }
 
+/**
+ * Mengecilkan ukuran font teks sel PDF (times normal) agar muat 1 baris
+ * di dalam lebar area teks kolom (mm), sehingga tinggi setiap baris seragam.
+ */
+function fitPdfCellFontSize(
+  doc: jsPDF,
+  text: string,
+  maxTextWidthMm: number,
+  baseFontSize: number,
+  minFontSize = 5
+): number {
+  const cleanText = (text || '').trim();
+  if (!cleanText || maxTextWidthMm <= 0) return baseFontSize;
+
+  const prevFont = doc.getFont();
+  const prevSize = doc.getFontSize();
+  doc.setFont('times', 'normal');
+
+  let fontSize = baseFontSize;
+  while (fontSize > minFontSize) {
+    doc.setFontSize(fontSize);
+    if (doc.getTextWidth(cleanText) <= maxTextWidthMm) break;
+    fontSize = Math.max(minFontSize, Number((fontSize - 0.25).toFixed(2)));
+  }
+
+  doc.setFont(prevFont.fontName, prevFont.fontStyle);
+  doc.setFontSize(prevSize);
+  return fontSize;
+}
+
 function getTahunAjaranSemesterLine(schoolProfile: SchoolProfile): string | null {
   const parts: string[] = [];
   if (schoolProfile.tahun_ajaran) parts.push(`Tahun Ajaran ${schoolProfile.tahun_ajaran}`);
@@ -955,11 +985,14 @@ export async function downloadStudentAttendancePdf(params: {
         styles: {
           font: 'times',
           fontSize: 10,
-          cellPadding: 2.2,
+          cellPadding: { top: 1.4, bottom: 1.4, left: 2.2, right: 2.2 },
           textColor: [0, 0, 0],
           lineColor: [0, 0, 0],
           lineWidth: 0.25,
           valign: 'middle',
+        },
+        bodyStyles: {
+          minCellHeight: 7.4,
         },
         headStyles: {
           fillColor: [255, 255, 255],
@@ -973,6 +1006,16 @@ export async function downloadStudentAttendancePdf(params: {
           2: { cellWidth: 22, halign: 'center' },
           3: { cellWidth: 34, halign: 'center', fontStyle: 'bold' },
           4: { cellWidth: 36, halign: 'center' },
+        },
+        didParseCell: (data) => {
+          if (displayStudents.length > 0 && data.section === 'body' && data.column.index === 1) {
+            const rawText = Array.isArray(data.cell.text)
+              ? data.cell.text.join(' ')
+              : String(data.cell.raw ?? '');
+            const fittedSize = fitPdfCellFontSize(doc, rawText, 78 - 4.4 - 1.2, 10, 5.5);
+            data.cell.styles.fontSize = fittedSize;
+            data.cell.text = [rawText];
+          }
         },
         didDrawPage: () => {
           const currentPage = doc.getNumberOfPages();
@@ -1161,12 +1204,22 @@ export async function downloadStudentAttendancePdf(params: {
   const recapColW = isManyMeetings ? 6.5 : 7.5;
   const minNameW = 46;
   const maxMeetingArea = 182 - noColW - kelasColW - recapColW * 4 - minNameW;
-  const meetingColW = isManyMeetings
-    ? Math.min(11.3, Math.floor((maxMeetingArea / Math.max(1, meetings.length)) * 10) / 10)
-    : 18;
+  const capMeetingW = isManyMeetings ? 11.3 : 18;
+  const meetingColW =
+    meetings.length > 0
+      ? Math.min(capMeetingW, Math.floor((maxMeetingArea / meetings.length) * 10) / 10)
+      : capMeetingW;
+  const nameColW = Math.max(
+    minNameW,
+    Number((182 - noColW - kelasColW - recapColW * 4 - meetingColW * meetings.length).toFixed(1))
+  );
+  const matrixPadX = isManyMeetings ? 1.4 : 1.8;
+  const matrixBaseFontSize = isManyMeetings ? 8.2 : 9;
+  const maxNameTextW = nameColW - matrixPadX * 2 - (isManyMeetings ? 1.0 : 1.2);
 
   const columnStyles: Record<number, { cellWidth?: number; halign?: 'left' | 'center' | 'right'; fontStyle?: 'bold' | 'normal' }> = {
     0: { cellWidth: noColW, halign: 'center' },
+    1: { cellWidth: nameColW, halign: 'left' },
     2: { cellWidth: kelasColW, halign: 'center' },
   };
   meetings.forEach((_, idx) => {
@@ -1185,12 +1238,15 @@ export async function downloadStudentAttendancePdf(params: {
     theme: 'grid',
     styles: {
       font: 'times',
-      fontSize: isManyMeetings ? 8.2 : 9,
+      fontSize: matrixBaseFontSize,
       textColor: [0, 0, 0],
       lineColor: [0, 0, 0],
       lineWidth: 0.25,
-      cellPadding: isManyMeetings ? 1.4 : 1.8,
+      cellPadding: matrixPadX,
       valign: 'middle',
+    },
+    bodyStyles: {
+      minCellHeight: isManyMeetings ? 6.4 : 6.9,
     },
     headStyles: {
       fillColor: [255, 255, 255],
@@ -1198,6 +1254,16 @@ export async function downloadStudentAttendancePdf(params: {
       fontStyle: 'bold',
     },
     columnStyles,
+    didParseCell: (data) => {
+      if (students.length > 0 && data.section === 'body' && data.column.index === 1) {
+        const rawText = Array.isArray(data.cell.text)
+          ? data.cell.text.join(' ')
+          : String(data.cell.raw ?? '');
+        const fittedSize = fitPdfCellFontSize(doc, rawText, maxNameTextW, matrixBaseFontSize, 5);
+        data.cell.styles.fontSize = fittedSize;
+        data.cell.text = [rawText];
+      }
+    },
   });
 
   let finalY = getLastTableFinalY(doc, y + 30) + 5;

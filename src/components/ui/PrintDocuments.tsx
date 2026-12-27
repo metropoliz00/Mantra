@@ -53,6 +53,76 @@ function getTahunAjaranSemesterLine(schoolProfile: SchoolProfile): string | null
   return parts.length > 0 ? parts.join(' — ') : null;
 }
 
+let cachedMeasureCanvasCtx: CanvasRenderingContext2D | null | undefined;
+const MM_TO_PX = 96 / 25.4;
+
+function getMeasureContext(): CanvasRenderingContext2D | null {
+  if (cachedMeasureCanvasCtx !== undefined) return cachedMeasureCanvasCtx;
+  if (typeof document === 'undefined') {
+    cachedMeasureCanvasCtx = null;
+    return null;
+  }
+  const canvas = document.createElement('canvas');
+  cachedMeasureCanvasCtx = canvas.getContext('2d');
+  return cachedMeasureCanvasCtx;
+}
+
+/**
+ * Menghitung ukuran font (pt) agar nama siswa selalu muat 1 baris di dalam lebar kolom
+ * sehingga tinggi setiap baris daftar hadir siswa seragam.
+ */
+function getFittedStudentNameFontSizePt(
+  name: string,
+  maxWidthMm: number,
+  basePt: number,
+  minPt = 5
+): number {
+  const text = (name || '').trim();
+  if (!text) return basePt;
+
+  const maxWidthPx = Math.max(20, maxWidthMm * MM_TO_PX);
+  const ctx = getMeasureContext();
+
+  if (ctx) {
+    let fontPt = basePt;
+    while (fontPt > minPt) {
+      const fontPx = fontPt * (96 / 72);
+      ctx.font = `${fontPx}px "Times New Roman", Times, Georgia, serif`;
+      // Tambahkan buffer ~3% untuk variasi metrik font lintas browser/print driver
+      if (ctx.measureText(text).width * 1.03 <= maxWidthPx) {
+        return Number(fontPt.toFixed(2));
+      }
+      fontPt = Math.max(minPt, fontPt - 0.25);
+    }
+    return minPt;
+  }
+
+  // Fallback jika canvas tidak tersedia
+  const estCharWidthPx = basePt * (96 / 72) * 0.52;
+  const estTotalPx = text.length * estCharWidthPx;
+  if (estTotalPx <= maxWidthPx) return basePt;
+  return Math.max(minPt, Number(((basePt * maxWidthPx) / estTotalPx).toFixed(2)));
+}
+
+function getStudentMatrixColumnWidths(meetingCount: number) {
+  const isManyMeetings = meetingCount >= 6;
+  const noColW = isManyMeetings ? 8 : 9;
+  const kelasColW = isManyMeetings ? 11 : 14;
+  const recapColW = isManyMeetings ? 6.5 : 7.5;
+  const minNameW = 46;
+  const maxMeetingArea = 182 - noColW - kelasColW - recapColW * 4 - minNameW;
+  const capMeetingW = isManyMeetings ? 11.3 : 18;
+  const meetingColW =
+    meetingCount > 0
+      ? Math.min(capMeetingW, Math.floor((maxMeetingArea / meetingCount) * 10) / 10)
+      : capMeetingW;
+  const nameColW = Math.max(
+    minNameW,
+    Number((182 - noColW - kelasColW - recapColW * 4 - meetingColW * meetingCount).toFixed(1))
+  );
+  return { isManyMeetings, noColW, nameColW, kelasColW, meetingColW, recapColW };
+}
+
 function OfficialSignatureFooter({
   schoolProfile,
   headmasterProfile,
@@ -640,13 +710,11 @@ function estimateStudentPages(
   hasPeriodeLine: boolean,
   hasJamPelaksanaan: boolean,
   hasActiveHolidays: boolean,
-  coachCount = 1
+  coachCount = 1,
+  isManyMeetings = false
 ): StudentPageSlice[] {
-  const rowHeights = students.map((stu) => {
-    const cleanLen = (stu.nama || '').trim().length;
-    const estLines = Math.max(1, Math.ceil(cleanLen / 28));
-    return 12 + estLines * 15;
-  });
+  const uniformRowH = isManyMeetings ? 24 : 26;
+  const rowHeights = students.map(() => uniformRowH);
 
   const firstPageTopH =
     (hasPeriodeLine ? 124 : 104) + (hasJamPelaksanaan ? 32 : 30);
@@ -731,11 +799,7 @@ function ProgramKhususMeetingPrintSheets({
   ].join('__');
 
   const estimatedPages = useMemo(() => {
-    const rowHeights = displayStudents.map((stu) => {
-      const cleanLen = (stu.nama || '').trim().length;
-      const estLines = Math.max(1, Math.ceil(cleanLen / 34));
-      return 12 + estLines * 16;
-    });
+    const rowHeights = displayStudents.map(() => 28);
     const firstPageTopH = (periodeLine ? 124 : 104) + (ekstra.jam_pelaksanaan ? 32 : 30);
     const baseFooterH = 225;
     const footerH = effectiveCoaches.length > 1 ? baseFooterH + 145 : baseFooterH;
@@ -812,11 +876,11 @@ function ProgramKhususMeetingPrintSheets({
   const renderTableHead = () => (
     <thead data-a4-thead="true">
       <tr>
-        <th className="w-10 text-center font-bold">NO</th>
+        <th className="text-center font-bold">NO</th>
         <th className="text-center font-bold">NAMA SISWA</th>
-        <th className="w-20 text-center font-bold">KELAS</th>
-        <th className="w-32 text-center font-bold">KEHADIRAN (H/I/S/A)</th>
-        <th className="w-32 text-center font-bold">KET</th>
+        <th className="text-center font-bold">KELAS</th>
+        <th className="text-center font-bold">KEHADIRAN (H/I/S/A)</th>
+        <th className="text-center font-bold">KET</th>
       </tr>
     </thead>
   );
@@ -885,7 +949,14 @@ function ProgramKhususMeetingPrintSheets({
             )}
 
             {(page.students.length > 0 || displayStudents.length === 0) && (
-              <table className="a4-table text-[10pt]">
+              <table className="a4-table a4-table-student table-fixed text-[10pt]">
+                <colgroup>
+                  <col style={{ width: '12mm' }} />
+                  <col style={{ width: '78mm' }} />
+                  <col style={{ width: '22mm' }} />
+                  <col style={{ width: '34mm' }} />
+                  <col style={{ width: '36mm' }} />
+                </colgroup>
                 {renderTableHead()}
                 <tbody>
                   {page.students.map((student, localIdx) => {
@@ -893,15 +964,23 @@ function ProgramKhususMeetingPrintSheets({
                     const att = attendanceLookup[`${student.id}__${meeting.isoDate}`];
                     const statusText = holiday ? 'LIBUR' : att?.status ?? '-';
                     const noteText = getAttendanceNoteText(att?.status, holiday);
+                    const fittedNamePt = getFittedStudentNameFontSizePt(student.nama, 73.5, 10, 5.5);
                     return (
-                      <tr key={student.id} data-student-row={globalIdx}>
+                      <tr key={student.id} data-student-row={globalIdx} className="h-[28px]">
                         <td className="text-center font-medium tabular-nums">{globalIdx + 1}</td>
-                        <td className="px-2 font-medium">{student.nama}</td>
+                        <td className="overflow-hidden font-medium">
+                          <span
+                            className="block whitespace-nowrap px-0.5 leading-tight"
+                            style={{ fontSize: `${fittedNamePt}pt` }}
+                          >
+                            {student.nama}
+                          </span>
+                        </td>
                         <td className="text-center tabular-nums">{student.kelas}</td>
                         <td className="text-center font-bold tracking-wider tabular-nums">
                           {statusText}
                         </td>
-                        <td className="px-2 text-center text-[9.5pt]">{noteText}</td>
+                        <td className="text-center text-[9.5pt]">{noteText}</td>
                       </tr>
                     );
                   })}
@@ -993,7 +1072,8 @@ export function StudentAttendancePrintDoc({
         Boolean(periodeLine),
         Boolean(ekstra.jam_pelaksanaan),
         activeHolidays.length > 0,
-        effectiveCoaches.length
+        effectiveCoaches.length,
+        meetings.length >= 6
       ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [layoutSignature]
@@ -1096,18 +1176,21 @@ export function StudentAttendancePrintDoc({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [students, meetings, attendanceLookup, holidays]);
 
-  const isManyMeetings = meetings.length >= 6;
+  const { isManyMeetings, noColW, nameColW, kelasColW, meetingColW, recapColW } =
+    getStudentMatrixColumnWidths(meetings.length);
+  const nameMaxWidthMm = isManyMeetings ? nameColW - 3.5 : nameColW - 4.5;
+  const nameBaseFontPt = isManyMeetings ? 9 : 10;
 
   const renderTableHead = () => (
     <thead data-a4-thead="true">
       <tr>
-        <th rowSpan={2} className={`${isManyMeetings ? 'w-7' : 'w-9'} text-center font-bold`}>
+        <th rowSpan={2} className="text-center font-bold">
           NO
         </th>
         <th rowSpan={2} className="text-center font-bold">
           NAMA
         </th>
-        <th rowSpan={2} className={`${isManyMeetings ? 'w-10' : 'w-14'} text-center font-bold`}>
+        <th rowSpan={2} className="text-center font-bold">
           KELAS
         </th>
         <th colSpan={Math.max(1, meetings.length)} className="text-center font-bold uppercase">
@@ -1136,8 +1219,8 @@ export function StudentAttendancePrintDoc({
               }
               className={`${
                 isManyMeetings
-                  ? 'w-[34px] px-0.5 text-[7pt] leading-tight'
-                  : 'w-[54px] whitespace-nowrap text-[8pt] leading-tight'
+                  ? 'text-[6.8pt] leading-tight'
+                  : 'whitespace-nowrap text-[7.8pt] leading-tight'
               } text-center font-bold tabular-nums`}
             >
               {isManyMeetings && dateParts.length >= 2 ? (
@@ -1151,10 +1234,10 @@ export function StudentAttendancePrintDoc({
             </th>
           );
         })}
-        <th className={`${isManyMeetings ? 'w-5 text-[8pt]' : 'w-7 text-[9pt]'} text-center font-bold`}>H</th>
-        <th className={`${isManyMeetings ? 'w-5 text-[8pt]' : 'w-7 text-[9pt]'} text-center font-bold`}>I</th>
-        <th className={`${isManyMeetings ? 'w-5 text-[8pt]' : 'w-7 text-[9pt]'} text-center font-bold`}>S</th>
-        <th className={`${isManyMeetings ? 'w-5 text-[8pt]' : 'w-7 text-[9pt]'} text-center font-bold`}>A</th>
+        <th className={`${isManyMeetings ? 'text-[7.5pt]' : 'text-[8.5pt]'} text-center font-bold`}>H</th>
+        <th className={`${isManyMeetings ? 'text-[7.5pt]' : 'text-[8.5pt]'} text-center font-bold`}>I</th>
+        <th className={`${isManyMeetings ? 'text-[7.5pt]' : 'text-[8.5pt]'} text-center font-bold`}>S</th>
+        <th className={`${isManyMeetings ? 'text-[7.5pt]' : 'text-[8.5pt]'} text-center font-bold`}>A</th>
       </tr>
     </thead>
   );
@@ -1264,7 +1347,23 @@ export function StudentAttendancePrintDoc({
             )}
 
             {(page.students.length > 0 || students.length === 0) && (
-              <table className={`a4-table ${isManyMeetings ? 'text-[9pt]' : 'text-[10pt]'}`}>
+              <table
+                className={`a4-table ${
+                  isManyMeetings ? 'a4-table-student-compact text-[9pt]' : 'a4-table-student text-[10pt]'
+                } table-fixed`}
+              >
+                <colgroup>
+                  <col style={{ width: `${noColW}mm` }} />
+                  <col style={{ width: `${nameColW}mm` }} />
+                  <col style={{ width: `${kelasColW}mm` }} />
+                  {meetings.map((m) => (
+                    <col key={`col-${m.isoDate}`} style={{ width: `${meetingColW}mm` }} />
+                  ))}
+                  <col style={{ width: `${recapColW}mm` }} />
+                  <col style={{ width: `${recapColW}mm` }} />
+                  <col style={{ width: `${recapColW}mm` }} />
+                  <col style={{ width: `${recapColW}mm` }} />
+                </colgroup>
                 {renderTableHead()}
                 <tbody>
                   {page.students.map((student, localIdx) => {
@@ -1275,12 +1374,29 @@ export function StudentAttendancePrintDoc({
                       countS: 0,
                       countA: 0,
                     };
+                    const fittedNamePt = getFittedStudentNameFontSizePt(
+                      student.nama,
+                      nameMaxWidthMm,
+                      nameBaseFontPt,
+                      5
+                    );
 
                     return (
-                      <tr key={student.id} data-student-row={globalIdx}>
+                      <tr
+                        key={student.id}
+                        data-student-row={globalIdx}
+                        className={isManyMeetings ? 'h-[24px]' : 'h-[26px]'}
+                      >
                         <td className="text-center tabular-nums">{globalIdx + 1}</td>
-                        <td className="px-2">{student.nama}</td>
-                        <td className="text-center">{student.kelas}</td>
+                        <td className="overflow-hidden">
+                          <span
+                            className="block whitespace-nowrap px-0.5 leading-tight"
+                            style={{ fontSize: `${fittedNamePt}pt` }}
+                          >
+                            {student.nama}
+                          </span>
+                        </td>
+                        <td className="text-center tabular-nums">{student.kelas}</td>
                         {meetings.map((m) => {
                           const holiday = holidayByDate[m.isoDate];
                           if (holiday) {
