@@ -64,9 +64,6 @@ const ADMIN_ONLY_VIEWS: AppView[] = [
 const KEPALA_ONLY_VIEWS: AppView[] = ['ttd-kepsek'];
 const PEMBINA_ONLY_VIEWS: AppView[] = ['profil-pembina'];
 
-const IDLE_EXPIRED_MESSAGE =
-  'Sesi Anda berakhir karena tidak ada aktivitas selama 5 menit. Silakan masuk kembali.';
-
 function resolveAllowedView(view: AppView | null, role: UserRole): AppView {
   if (!view) return 'dashboard';
   if (role !== UserRole.ADMIN && ADMIN_ONLY_VIEWS.includes(view)) {
@@ -87,7 +84,6 @@ interface InitialBootState {
   pendingView: AppView | null;
   selectedEkstraId: string;
   bulanTahun: string;
-  sessionNotice: string | null;
   cachedWorkspace: WorkspaceSnapshot | null;
 }
 
@@ -110,7 +106,6 @@ function readInitialBootState(): InitialBootState {
       pendingView: null,
       selectedEkstraId: fallbackEkstraId,
       bulanTahun: bulanTahun || getDefaultBulanTahun(),
-      sessionNotice: null,
       cachedWorkspace,
     };
   }
@@ -121,7 +116,6 @@ function readInitialBootState(): InitialBootState {
     pendingView: pathView,
     selectedEkstraId: '',
     bulanTahun: getDefaultBulanTahun(),
-    sessionNotice: restored.status === 'expired' ? IDLE_EXPIRED_MESSAGE : null,
     cachedWorkspace: null,
   };
 }
@@ -153,7 +147,7 @@ export default function App() {
   const [bulanTahun, setBulanTahun] = useState(boot.bulanTahun);
   const [showTtdPng, setShowTtdPng] = useState(boot.cachedWorkspace?.showTtdPng ?? true);
   const [bootError, setBootError] = useState<string | null>(null);
-  const [sessionNotice, setSessionNotice] = useState<string | null>(boot.sessionNotice);
+  const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const pendingViewRef = useRef<AppView | null>(boot.pendingView);
   const lastActivityWriteRef = useRef<number>(0);
   const userRef = useRef<MantraProfile | null>(user);
@@ -359,7 +353,7 @@ export default function App() {
     updateSessionWorkspace({ selectedEkstraId, bulanTahun });
   }, [isLoggedIn, selectedEkstraId, bulanTahun]);
 
-  const performLogout = useCallback((notice: string | null = null) => {
+  const performLogout = useCallback(() => {
     clearSession();
     setUser(null);
     setActiveView('dashboard');
@@ -367,7 +361,7 @@ export default function App() {
     setJournals([]);
     setHolidays([]);
     setSelectedEkstraId('');
-    setSessionNotice(notice);
+    setSessionNotice(null);
     pendingViewRef.current = null;
     if (normalizePathname(window.location.pathname) !== LOGIN_PATH) {
       window.history.replaceState(null, '', LOGIN_PATH);
@@ -382,18 +376,25 @@ export default function App() {
     lastActivityWriteRef.current = nowInit;
     touchLastActivity(nowInit);
 
+    const checkInactivity = (): boolean => {
+      const last = getLastActivity();
+      if (!last || Date.now() - last >= IDLE_TIMEOUT_MS) {
+        performLogout();
+        return true;
+      }
+      return false;
+    };
+
     const recordActivity = () => {
       const now = Date.now();
+      const last = getLastActivity();
+      if (!last || now - last >= IDLE_TIMEOUT_MS) {
+        performLogout();
+        return;
+      }
       if (now - lastActivityWriteRef.current >= 5000) {
         lastActivityWriteRef.current = now;
         touchLastActivity(now);
-      }
-    };
-
-    const checkInactivity = () => {
-      const last = getLastActivity();
-      if (!last || Date.now() - last >= IDLE_TIMEOUT_MS) {
-        performLogout(IDLE_EXPIRED_MESSAGE);
       }
     };
 
@@ -418,7 +419,7 @@ export default function App() {
     const handleFocus = () => checkInactivity();
     const handleStorage = (event: StorageEvent) => {
       if (event.key === SESSION_STORAGE_KEY && !event.newValue) {
-        performLogout(null);
+        performLogout();
       }
     };
 
@@ -462,7 +463,7 @@ export default function App() {
   };
 
   const handleLogout = () => {
-    performLogout(null);
+    performLogout();
   };
 
   const handleNavigate = (view: AppView, ekstraId?: string) => {
