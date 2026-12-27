@@ -159,7 +159,10 @@ export function formatAssignedCoachesSummary(
   return groups
     .map((group) => {
       if (group.coaches.length > 1) {
-        const label = group.indices.map((n) => `${roleTitle} ${n}`).join('/');
+        const label =
+          roleTitle === 'Pelatih'
+            ? group.coaches.map((c) => c.nama).join('/')
+            : group.indices.map((n) => `${roleTitle} ${n}`).join('/');
         if (includeClass && group.classes.length > 0) {
           return `${label} (${group.classes.join(', ')})`;
         }
@@ -188,13 +191,17 @@ export function formatActiveCoachLabel(
   if (allCoaches.length > 1) {
     const activeKey = getCoachClassScopeKey(activeCoach, ekstraId);
     const sharedIndices: number[] = [];
+    const sharedCoaches: MantraProfile[] = [];
     allCoaches.forEach((c, idx) => {
       if (getCoachClassScopeKey(c, ekstraId) === activeKey) {
         sharedIndices.push(idx + 1);
+        sharedCoaches.push(c);
       }
     });
     if (sharedIndices.length > 1) {
-      return sharedIndices.map((n) => `${roleTitle} ${n}`).join('/');
+      return roleTitle === 'Pelatih'
+        ? sharedCoaches.map((c) => c.nama).join('/')
+        : sharedIndices.map((n) => `${roleTitle} ${n}`).join('/');
     }
   }
   return activeCoach.nama;
@@ -246,9 +253,11 @@ export function groupCoachesByClassScope(
       existing.memberUserIds.push(coach.user_id);
       existing.coaches.push(coach);
       existing.indices.push(idx + 1);
-      existing.label = `${existing.indices
-        .map((n) => `${roleTitle} ${n}`)
-        .join('/')} — ${existing.classText}`;
+      const groupLabel =
+        roleTitle === 'Pelatih'
+          ? existing.coaches.map((c) => c.nama).join('/')
+          : existing.indices.map((n) => `${roleTitle} ${n}`).join('/');
+      existing.label = `${groupLabel} — ${existing.classText}`;
     } else {
       const classes = getAssignedClassesForCoach(coach, ekstraId);
       const classText = classes.length > 0 ? `Kelas ${classes.join(', ')}` : 'Semua Kelas';
@@ -286,7 +295,7 @@ export function getCoachSwitcherOptionLabel(
     (other, otherIdx) =>
       otherIdx !== coachIdx && getCoachClassScopeKey(other, ekstraId) === myKey
   );
-  if (sharesSameClass) {
+  if (sharesSameClass && roleTitle !== 'Pelatih') {
     return `${roleTitle} ${coachIdx + 1} — ${classText}`;
   }
   return `${coach.nama} — ${classText}`;

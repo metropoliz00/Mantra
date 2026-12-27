@@ -736,7 +736,11 @@ export function JournalView({
                                   );
                                   if (authorIdx < 0) return null;
                                   const roleTitle = getCoachRoleTitle(selectedEkstra.jenis);
-                                  return ` · Diisi ${roleTitle} ${authorIdx + 1}`;
+                                  const authorLabel =
+                                    roleTitle === 'Pelatih'
+                                      ? assignedCoaches[authorIdx].nama
+                                      : `${roleTitle} ${authorIdx + 1}`;
+                                  return ` · Diisi ${authorLabel}`;
                                 })()}
                             </div>
                           </div>
