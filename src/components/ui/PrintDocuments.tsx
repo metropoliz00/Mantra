@@ -565,6 +565,7 @@ export function CoachAttendancePrintDoc({
         coachRoleTitle={coachRoleTitle}
         bulanTahun={bulanTahun}
         showTtdPng={showTtdPng}
+        stackedHeadmasterWhenMultiCoach
       />
     </div>
   );

@@ -836,7 +836,7 @@ export async function downloadCoachAttendancePdf(params: {
     finalY += 4;
   }
 
-  drawOfficialSignatureFooter(doc, finalY + 10, {
+  drawOfficialSignatureFooter(doc, finalY + 8, {
     schoolProfile,
     headmasterImg,
     coachImgs,
@@ -847,6 +847,7 @@ export async function downloadCoachAttendancePdf(params: {
     coachRoleTitle,
     bulanTahun,
     showTtdPng,
+    stackedHeadmasterWhenMultiCoach: true,
   });
 
   const classSuffix = buildKelasFileSuffix(kelasLabel, ekstra.kelas);
