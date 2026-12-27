@@ -66,7 +66,7 @@ export function PrintSettingsView({
   };
 
   return (
-    <div className="max-w-4xl space-y-5">
+    <div className="w-full space-y-5">
       {/* Pengaturan Mode Tanda Tangan Cetak A4 (PNG vs Manual) */}
       <section className="rounded-xl border border-[#BAE6FD] bg-white p-6">
         <h2 className="text-base font-semibold text-[#0C4A6E]">

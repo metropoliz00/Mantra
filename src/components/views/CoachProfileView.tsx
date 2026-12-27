@@ -219,7 +219,7 @@ export function CoachProfileView({
   };
 
   return (
-    <div className="max-w-3xl space-y-6">
+    <div className="w-full space-y-6">
       {/* Bagian Pengaturan Jadwal & Tanggal Pertemuan Program Khusus (Mengaji) */}
       {specialPrograms.length > 0 && (
         <section className="rounded-xl border border-[#BAE6FD] bg-white p-6 space-y-5 shadow-xs">

@@ -71,7 +71,7 @@ export function HeadmasterSignatureView({
   };
 
   return (
-    <div className="max-w-3xl space-y-5">
+    <div className="w-full space-y-5">
       {/* Data Kepala Sekolah dari SAGARA */}
       <section className="rounded-xl border border-[#BAE6FD] bg-white p-6">
         <h2 className="text-base font-semibold text-[#0C4A6E]">

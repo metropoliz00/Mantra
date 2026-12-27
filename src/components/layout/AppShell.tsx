@@ -212,7 +212,7 @@ export function AppShell({
 
       {/* Main Content Area */}
       <div className="flex min-h-screen flex-col lg:pl-64">
-        <header className="no-print sticky top-0 z-30 flex h-16 items-center justify-between gap-4 border-b border-[#BAE6FD] bg-white px-4 sm:px-6 lg:px-8">
+        <header className="no-print sticky top-0 z-30 flex h-16 items-center justify-between gap-4 border-b border-[#BAE6FD] bg-white px-3 sm:px-4">
           <div className="flex min-w-0 items-center gap-3">
             <button
               type="button"
@@ -244,11 +244,11 @@ export function AppShell({
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-[1400px] flex-1 p-4 sm:p-6 lg:p-8 print:max-w-none print:p-0">
+        <main className="w-full flex-1 px-3 py-4 sm:px-4 sm:py-5 print:p-0">
           {children}
         </main>
 
-        <footer className="no-print border-t border-[#BAE6FD] bg-white px-4 py-3.5 text-center text-xs text-[#0369A1]/80 tabular-nums sm:px-6 lg:px-8">
+        <footer className="no-print border-t border-[#BAE6FD] bg-white px-3 py-3 text-center text-xs text-[#0369A1]/80 tabular-nums sm:px-4">
           Mantra {new Date().getFullYear()} | © Dev.Meyga
         </footer>
       </div>
