@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   Download,
   Edit3,
+  Eye,
   Loader2,
   Plus,
   Printer,
@@ -446,7 +447,7 @@ export function JournalView({
       setModal((prev) => (prev ? { ...prev, fotoUrl: res.url } : prev));
       setUploadSizeComparison(
         `${formatBytes(res.originalSize)} → ${formatBytes(res.compressedSize)} · ${
-          res.isLocalFallback ? 'Pratinjau lokal WebP' : 'Tersimpan sebagai URL'
+          res.isLocalFallback ? 'Pratinjau lokal WebP' : 'Tersimpan di database'
         }`
       );
     } catch (err) {
@@ -611,22 +612,36 @@ export function JournalView({
         tahunAjaran={schoolProfile?.tahun_ajaran}
         onUpdateScheduleDay={onUpdateScheduleDay}
         onPrint={
-          selectedEkstra && schoolProfile && sortedAllJournals.length > 0
+          selectedEkstra && schoolProfile
             ? () => triggerPrintEntries(sortedAllJournals, false)
             : undefined
         }
-        printLabel="Unduh Semua Jurnal (PDF)"
+        printLabel="Cetak PDF"
         isPrinting={downloadingPdf}
         actions={
-          selectedEkstra && !isReadOnly ? (
-            <button
-              type="button"
-              onClick={openModalForExtraMeeting}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#BAE6FD] bg-white px-3 py-2 text-xs font-medium text-[#0F172A] transition-colors hover:bg-[#F0F9FF] whitespace-nowrap"
-            >
-              <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
-              Pertemuan Pengganti
-            </button>
+          selectedEkstra ? (
+            <>
+              {!isReadOnly && (
+                <button
+                  type="button"
+                  onClick={openModalForExtraMeeting}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#BAE6FD] bg-white px-3 py-2 text-xs font-medium text-[#0F172A] transition-colors hover:bg-[#F0F9FF] whitespace-nowrap"
+                >
+                  <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  Pertemuan Pengganti
+                </button>
+              )}
+              {schoolProfile && (
+                <button
+                  type="button"
+                  onClick={() => triggerPrintEntries(sortedAllJournals, true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#BAE6FD] bg-white px-3 py-2 text-xs font-medium text-[#0369A1] transition-colors hover:bg-[#F0F9FF] whitespace-nowrap"
+                >
+                  <Eye className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  Pratinjau A4
+                </button>
+              )}
+            </>
           ) : null
         }
       />
@@ -1200,7 +1215,7 @@ export function JournalView({
                           {uploadSizeComparison}
                         </span>
                       ) : modal.fotoUrl ? (
-                        <span>Foto tersimpan sebagai URL</span>
+                        <span>Foto tersimpan di database</span>
                       ) : (
                         <span>Pilih foto JPG / PNG / WebP</span>
                       )}

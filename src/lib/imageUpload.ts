@@ -105,7 +105,7 @@ export async function compressAndUploadJournalPhoto(
   const storagePath = `${MANTRA_STORAGE_FOLDERS.dokumentasi}/${safeEkstra}_${safeDate}_${timestamp}.${outputExt}`;
 
   if (isSupabaseConfigured && supabase) {
-    onProgress?.(70, 'Mengunggah ke Supabase Storage...');
+    onProgress?.(70, 'Mengunggah ke database...');
     const { error: uploadError } = await supabase.storage
       .from(MANTRA_STORAGE_BUCKET)
       .upload(storagePath, blob, {
@@ -115,14 +115,14 @@ export async function compressAndUploadJournalPhoto(
       });
 
     if (uploadError) {
-      throw new Error(`Gagal mengunggah foto ke Supabase Storage: ${uploadError.message}`);
+      throw new Error(`Gagal mengunggah foto ke database: ${uploadError.message}`);
     }
 
     const { data: publicUrlData } = supabase.storage
       .from(MANTRA_STORAGE_BUCKET)
       .getPublicUrl(storagePath);
 
-    onProgress?.(100, 'Tersimpan sebagai URL');
+    onProgress?.(100, 'Tersimpan di database');
     return {
       url: publicUrlData.publicUrl,
       originalSize: file.size,
