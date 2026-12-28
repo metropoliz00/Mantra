@@ -867,7 +867,9 @@ export function SpecialProgramView({
                   : null;
                 const coachText =
                   assignedCoaches.length > 0
-                    ? formatAssignedCoachesSummary(assignedCoaches, prog.id)
+                    ? formatAssignedCoachesSummary(assignedCoaches, prog.id, {
+                        parentKelas: prog.kelas,
+                      })
                     : fallbackTeacher?.nama || 'Belum ditentukan';
                 const memberCount = prog.student_ids?.length ?? 0;
                 const isConfirming = confirmDeleteId === prog.id;

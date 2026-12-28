@@ -50,7 +50,7 @@ export function EkstraMonthToolbar({
     () => getMonthOptions({ semester, tahunAjaran }),
     [semester, tahunAjaran]
   );
-  const coachRoleTitle = getCoachRoleTitle(selectedEkstra?.jenis);
+  const coachRoleTitle = getCoachRoleTitle(selectedEkstra?.jenis, selectedEkstra?.nama_ekstra);
   const coachGroups = useMemo(
     () =>
       coachOptions && coachOptions.length > 0
@@ -68,7 +68,7 @@ export function EkstraMonthToolbar({
   const showCoachSwitcher =
     (role === UserRole.ADMIN || role === UserRole.KEPALA_SEKOLAH) &&
     Boolean(onSelectCoach) &&
-    Boolean(coachOptions && coachOptions.length > 1);
+    coachGroups.length > 1;
 
   return (
     <div className="no-print rounded-xl border border-[#BAE6FD] bg-white p-4">
@@ -113,7 +113,7 @@ export function EkstraMonthToolbar({
           {showCoachSwitcher && coachOptions && onSelectCoach && (
             <div>
               <label className="mb-1.5 block text-xs font-medium text-[#475569]">
-                {getCoachRoleTitle(selectedEkstra?.jenis)} / Kelas Ampu
+                {coachRoleTitle} / Kelas Ampu
               </label>
               <div className="relative">
                 <Users

@@ -1,5 +1,10 @@
 import { ArrowRight, BookOpen, CalendarCheck, UserCheck } from 'lucide-react';
-import { formatAssignedCoachesSummary, getCoachRoleTitle } from '@/src/lib/classScope';
+import {
+  formatAssignedCoachesSummary,
+  formatKelasScopeLabel,
+  getAssignedClassesForCoach,
+  getCoachRoleTitle,
+} from '@/src/lib/classScope';
 import {
   formatScheduleDaysLabel,
   getMonthOptions,
@@ -118,11 +123,15 @@ export function DashboardView({
         </div>
 
         <div className="rounded-xl border border-[#BAE6FD] bg-white p-4 sm:p-5">
-          <div className="text-xs font-medium text-[#0284C7]">Anggota Siswa Terdaftar</div>
+          <div className="text-xs font-medium text-[#0284C7]">
+            {canViewAll ? 'Anggota Siswa Terdaftar' : 'Siswa yang Diampu'}
+          </div>
           <div className="mt-2 text-2xl font-semibold text-[#0C4A6E] tabular-nums sm:text-3xl">
             {totalMembers}
           </div>
-          <div className="mt-1 text-xs text-[#64748B]">Tersinkron dari data siswa</div>
+          <div className="mt-1 text-xs text-[#64748B]">
+            {canViewAll ? 'Tersinkron dari data siswa' : 'Sesuai kegiatan & kelas yang diampu'}
+          </div>
         </div>
 
         <div className="rounded-xl border border-[#BAE6FD] bg-white p-4 sm:p-5">
@@ -198,10 +207,20 @@ export function DashboardView({
                 const assignedCoaches = profiles.filter(
                   (p) => p.ekstra_ids.includes(ekstra.id) && p.role === UserRole.PEMBINA
                 );
-                const roleTitle = getCoachRoleTitle(ekstra.jenis);
+                const roleTitle = getCoachRoleTitle(ekstra.jenis, ekstra.nama_ekstra);
+                const myAssignedClasses = !canViewAll
+                  ? getAssignedClassesForCoach(user, ekstra.id)
+                  : [];
+                const displayKelas = !canViewAll
+                  ? formatKelasScopeLabel(myAssignedClasses, ekstra.kelas)
+                  : ekstra.kelas;
                 const coachSummary =
                   assignedCoaches.length > 0
-                    ? formatAssignedCoachesSummary(assignedCoaches, ekstra.id, { roleTitle })
+                    ? formatAssignedCoachesSummary(assignedCoaches, ekstra.id, {
+                        roleTitle,
+                        includeClass: canViewAll,
+                        parentKelas: displayKelas,
+                      })
                     : `Belum ada ${roleTitle.toLowerCase()}`;
 
                 return (
@@ -216,11 +235,11 @@ export function DashboardView({
                         )}
                       </div>
                       <div className="mt-0.5 text-xs text-[#64748B]">
-                        {ekstra.kelas === 'Semua'
+                        {displayKelas === 'Semua'
                           ? 'Semua Kelas'
-                          : /^(kelas|kls)\b/i.test(ekstra.kelas)
-                            ? ekstra.kelas
-                            : `Kelas ${ekstra.kelas}`}{' '}
+                          : /^(kelas|kls)\b/i.test(displayKelas)
+                            ? displayKelas
+                            : `Kelas ${displayKelas}`}{' '}
                         · {coachSummary}
                       </div>
                     </td>

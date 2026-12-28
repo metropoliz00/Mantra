@@ -36,6 +36,7 @@ import { downloadJournalPdf } from '@/src/lib/pdfExport';
 import {
   buildMeetingDateFromIso,
   formatScheduleDaysLabel,
+  getMeetingClass,
   getMonthYearLabel,
   getScheduledMeetingsForMonth,
 } from '@/src/lib/schedule';
@@ -343,8 +344,16 @@ export function JournalView({
     ).length;
   };
 
-  const resolveDefaultModalClasses = (): string => {
+  const hasAssignedClassScope = assignedClasses.length > 0;
+
+  const resolveDefaultModalClasses = (pertemuanKe?: number): string => {
     if (assignedClasses.length > 0) return assignedClasses.join(', ');
+    if (selectedEkstra?.jenis === 'program_khusus' && pertemuanKe) {
+      const mClass = getMeetingClass(selectedEkstra, pertemuanKe);
+      if (mClass && mClass !== 'Semua' && mClass !== '-') {
+        return parseClassScopeInput(mClass).join(', ');
+      }
+    }
     if (selectedEkstra?.kelas && selectedEkstra.kelas !== 'Semua') {
       return parseClassScopeInput(selectedEkstra.kelas).join(', ');
     }
@@ -364,7 +373,9 @@ export function JournalView({
     setUploadProgress(0);
     setUploadStatusText('');
 
-    const defaultKelas = existing?.kelas ?? resolveDefaultModalClasses();
+    const defaultKelas = hasAssignedClassScope
+      ? assignedClasses.join(', ')
+      : (existing?.kelas ?? resolveDefaultModalClasses(pertemuanKe));
     const parsedTarget =
       defaultKelas && defaultKelas !== 'Semua' ? parseClassScopeInput(defaultKelas) : assignedClasses;
     const autoHadir = countHadirByDate(isoDate, parsedTarget);
@@ -391,7 +402,9 @@ export function JournalView({
     setUploadSizeComparison(null);
     setUploadProgress(0);
     setUploadStatusText('');
-    const defaultKelas = resolveDefaultModalClasses();
+    const defaultKelas = hasAssignedClassScope
+      ? assignedClasses.join(', ')
+      : resolveDefaultModalClasses(nextNumber);
     const parsedTarget =
       defaultKelas && defaultKelas !== 'Semua' ? parseClassScopeInput(defaultKelas) : assignedClasses;
     setModal({
@@ -536,7 +549,10 @@ export function JournalView({
         });
       }
       onJournalsChanged?.();
-      const roleLabel = getCoachRoleTitle(selectedEkstra.jenis).toLowerCase();
+      const roleLabel = getCoachRoleTitle(
+        selectedEkstra.jenis,
+        selectedEkstra.nama_ekstra
+      ).toLowerCase();
       setNotice(
         `Jurnal pertemuan ke-${modal.pertemuanKe} (${dateInfo.displayDate}) berhasil disimpan. Daftar hadir ${roleLabel} otomatis terisi Hadir.`
       );
@@ -672,7 +688,7 @@ export function JournalView({
                       coachProfile,
                       assignedCoaches,
                       selectedEkstraId,
-                      getCoachRoleTitle(selectedEkstra?.jenis)
+                      getCoachRoleTitle(selectedEkstra?.jenis, selectedEkstra?.nama_ekstra)
                     )} · `
                   : ''}
                 {sortedAllJournals.length} jurnal terisi dari {scheduledMeetings.length} jadwal
@@ -750,7 +766,10 @@ export function JournalView({
                                     (c) => c.user_id === existing.pembina_id
                                   );
                                   if (authorIdx < 0) return null;
-                                  const roleTitle = getCoachRoleTitle(selectedEkstra.jenis);
+                                  const roleTitle = getCoachRoleTitle(
+                                    selectedEkstra.jenis,
+                                    selectedEkstra.nama_ekstra
+                                  );
                                   const authorLabel =
                                     roleTitle === 'Pelatih'
                                       ? assignedCoaches[authorIdx].nama
@@ -985,7 +1004,7 @@ export function JournalView({
                         coachProfile,
                         assignedCoaches,
                         selectedEkstraId,
-                        getCoachRoleTitle(selectedEkstra?.jenis)
+                        getCoachRoleTitle(selectedEkstra?.jenis, selectedEkstra?.nama_ekstra)
                       )}`
                     : ''}
                 </p>
@@ -1055,16 +1074,18 @@ export function JournalView({
                   <input
                     type="text"
                     required
+                    readOnly={hasAssignedClassScope}
                     value={modal.kelas}
-                    onChange={(e) =>
-                      setModal((prev) => (prev ? { ...prev, kelas: e.target.value } : prev))
-                    }
+                    onChange={(e) => {
+                      if (hasAssignedClassScope) return;
+                      setModal((prev) => (prev ? { ...prev, kelas: e.target.value } : prev));
+                    }}
                     placeholder="Contoh: 1, 2, 3"
-                    className="w-full rounded-lg border border-[#BAE6FD] bg-white px-3 py-2 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#0EA5E9] focus:outline-none focus:ring-2 focus:ring-[#0EA5E9]/20"
+                    className="w-full rounded-lg border border-[#BAE6FD] bg-white px-3 py-2 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#0EA5E9] focus:outline-none focus:ring-2 focus:ring-[#0EA5E9]/20 read-only:bg-[#F0F9FF] read-only:text-[#475569]"
                   />
                 </div>
 
-                {multiClassOptions.length > 1 && (
+                {!hasAssignedClassScope && multiClassOptions.length > 1 && (
                   <div className="sm:col-span-3 rounded-lg border border-[#BAE6FD] bg-[#F8FDFF] p-3">
                     <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-medium text-[#0C4A6E]">

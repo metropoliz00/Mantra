@@ -93,7 +93,7 @@ export function CoachAttendanceView({
 
   const isReadOnly = user.role === UserRole.KEPALA_SEKOLAH;
   const selectedEkstra = ekstras.find((e) => e.id === selectedEkstraId) ?? null;
-  const coachRoleTitle = getCoachRoleTitle(selectedEkstra?.jenis);
+  const coachRoleTitle = getCoachRoleTitle(selectedEkstra?.jenis, selectedEkstra?.nama_ekstra);
 
   const headmasterProfile = useMemo(
     () =>

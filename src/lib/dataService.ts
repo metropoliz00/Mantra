@@ -155,6 +155,13 @@ async function getFallbackStore(): Promise<FallbackStore> {
   return initial;
 }
 
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isUuid(value: string): boolean {
+  return UUID_REGEX.test((value || '').trim());
+}
+
 function getAllowedEkstraIds(user: MantraProfile): string[] | null {
   // Admin dan Kepala Sekolah berhak melihat seluruh ekstra & program khusus
   if (user.role === UserRole.ADMIN || user.role === UserRole.KEPALA_SEKOLAH) return null;
@@ -716,33 +723,41 @@ export async function fetchExtracurriculars(user: MantraProfile): Promise<Extrac
   if (allowedIds !== null && allowedIds.length === 0) return [];
 
   if (isSupabaseConfigured && supabase) {
-    const cfg = SAGARA_TABLES.ekstrakurikuler;
-    let query = supabase.from(cfg.table).select('*');
-    if (allowedIds !== null) {
-      query = query.in(cfg.columns.id, allowedIds);
+    // Tabel master SAGARA memakai kolom id bertipe UUID, sedangkan ID Program Khusus MANTRA
+    // berupa teks (mis. "prog-..."). Filter hanya UUID agar query SAGARA tidak gagal.
+    const sagaraAllowedIds =
+      allowedIds === null ? null : allowedIds.filter((id) => isUuid(id));
+
+    let sagaraEkstras: Extracurricular[] = [];
+    if (sagaraAllowedIds === null || sagaraAllowedIds.length > 0) {
+      const cfg = SAGARA_TABLES.ekstrakurikuler;
+      let query = supabase.from(cfg.table).select('*');
+      if (sagaraAllowedIds !== null) {
+        query = query.in(cfg.columns.id, sagaraAllowedIds);
+      }
+      const { data, error } = await query;
+      if (error) {
+        throw new Error(`Gagal membaca daftar ekstrakurikuler SAGARA: ${error.message}`);
+      }
+      sagaraEkstras = (data ?? []).map((item) => {
+        const row = item as Record<string, unknown>;
+        const parsed = parseScheduleText(row[cfg.columns.hariJadwal]);
+        const rawMembers = row[cfg.columns.members];
+        return {
+          id: String(row[cfg.columns.id]),
+          nama_ekstra: formatEkstraTitleCase(String(row[cfg.columns.namaEkstra] ?? '')),
+          kelas: String(row[cfg.columns.kelas] ?? '-') || '-',
+          pembina_id: row[cfg.columns.pembinaId] ? String(row[cfg.columns.pembinaId]) : null,
+          hari_jadwal: parsed.hariJadwal,
+          jam_pelaksanaan: parsed.jamPelaksanaan || undefined,
+          jenis: 'ekstra',
+          source: 'sagara',
+          student_ids: Array.isArray(rawMembers)
+            ? rawMembers.map((id) => String(id)).filter(Boolean)
+            : [],
+        };
+      });
     }
-    const { data, error } = await query;
-    if (error) {
-      throw new Error(`Gagal membaca daftar ekstrakurikuler SAGARA: ${error.message}`);
-    }
-    const sagaraEkstras: Extracurricular[] = (data ?? []).map((item) => {
-      const row = item as Record<string, unknown>;
-      const parsed = parseScheduleText(row[cfg.columns.hariJadwal]);
-      const rawMembers = row[cfg.columns.members];
-      return {
-        id: String(row[cfg.columns.id]),
-        nama_ekstra: formatEkstraTitleCase(String(row[cfg.columns.namaEkstra] ?? '')),
-        kelas: String(row[cfg.columns.kelas] ?? '-') || '-',
-        pembina_id: row[cfg.columns.pembinaId] ? String(row[cfg.columns.pembinaId]) : null,
-        hari_jadwal: parsed.hariJadwal,
-        jam_pelaksanaan: parsed.jamPelaksanaan || undefined,
-        jenis: 'ekstra',
-        source: 'sagara',
-        student_ids: Array.isArray(rawMembers)
-          ? rawMembers.map((id) => String(id)).filter(Boolean)
-          : [],
-      };
-    });
 
     // Muat Program Khusus MANTRA secara aman (jika tabel belum dijalankan, tetap lanjutkan ekstra SAGARA)
     let specialPrograms: Extracurricular[] = [];
@@ -940,7 +955,7 @@ export async function updateExtracurricularSchedule(
   }
 
   if (isSupabaseConfigured && supabase) {
-    if (ekstraId.startsWith('prog-')) {
+    if (ekstraId.startsWith('prog-') || !isUuid(ekstraId)) {
       const { error } = await supabase
         .from(MANTRA_TABLES.programKhusus)
         .update({ hari_jadwal: hariJadwal, updated_at: new Date().toISOString() })
@@ -1077,7 +1092,7 @@ export async function fetchStudentsByEkstra(
     const sCfg = SAGARA_TABLES.siswa;
     let siswaIds: string[] = [];
 
-    if (ekstraId.startsWith('prog-')) {
+    if (ekstraId.startsWith('prog-') || !isUuid(ekstraId)) {
       const { data: progRow, error: pErr } = await supabase
         .from(MANTRA_TABLES.programKhusus)
         .select('siswa_ids')
@@ -1106,14 +1121,15 @@ export async function fetchStudentsByEkstra(
         : [];
     }
 
-    if (siswaIds.length === 0) return [];
+    const validSiswaIds = siswaIds.filter((id) => isUuid(id));
+    if (validSiswaIds.length === 0) return [];
 
     const { data: studentRows, error: sErr } = await supabase
       .from(sCfg.table)
       .select(
         `${sCfg.columns.id}, ${sCfg.columns.nama}, ${sCfg.columns.kelas}, ${sCfg.columns.classId}, ${sCfg.columns.nis}`
       )
-      .in(sCfg.columns.id, siswaIds);
+      .in(sCfg.columns.id, validSiswaIds);
 
     if (sErr) {
       throw new Error(`Gagal membaca data siswa SAGARA: ${sErr.message}`);
@@ -1181,6 +1197,35 @@ export async function fetchAllMembersCount(): Promise<number> {
     0
   );
   return store.members.length + progCount;
+}
+
+/**
+ * Menghitung jumlah siswa yang relevan untuk pengguna aktif:
+ * - Admin & Kepala Sekolah: seluruh anggota ekstrakurikuler & Program Khusus.
+ * - Pembina / Pelatih: hanya siswa dari kegiatan & cakupan kelas yang diampu.
+ */
+export async function fetchMembersCountForUser(
+  user: MantraProfile,
+  assignedEkstras: Extracurricular[]
+): Promise<number> {
+  if (user.role === UserRole.ADMIN || user.role === UserRole.KEPALA_SEKOLAH) {
+    return fetchAllMembersCount();
+  }
+  if (assignedEkstras.length === 0) return 0;
+
+  const counts = await Promise.all(
+    assignedEkstras.map(async (ekstra) => {
+      const assignedClasses = getAssignedClassesForCoach(user, ekstra.id);
+      if (assignedClasses.length === 0) {
+        const ids = ekstra.student_ids ?? [];
+        return isSupabaseConfigured && supabase ? ids.filter((id) => isUuid(id)).length : ids.length;
+      }
+      const students = await fetchStudentsByEkstra(user, ekstra.id, assignedClasses);
+      return students.length;
+    })
+  );
+
+  return counts.reduce((sum: number, n: number) => sum + n, 0);
 }
 
 export async function fetchHolidays(bulanTahun?: string): Promise<SchoolHoliday[]> {

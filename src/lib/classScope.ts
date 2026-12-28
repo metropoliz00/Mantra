@@ -1,13 +1,18 @@
 import { Extracurricular, MantraProfile } from '@/src/types/mantra';
 
 /**
- * Mengembalikan istilah resmi penanggung jawab berdasarkan jenis kegiatan:
- * Program Khusus -> "Pembina", Ekstrakurikuler -> "Pelatih".
+ * Mengembalikan istilah resmi penanggung jawab berdasarkan jenis/nama kegiatan:
+ * - Program Khusus -> "Pembina"
+ * - Ekstrakurikuler Bahasa Inggris -> "Pembina"
+ * - Ekstrakurikuler lainnya -> "Pelatih"
  */
 export function getCoachRoleTitle(
-  jenis?: Extracurricular['jenis'] | null
+  jenis?: Extracurricular['jenis'] | null,
+  namaEkstra?: string | null
 ): 'Pembina' | 'Pelatih' {
-  return jenis === 'program_khusus' ? 'Pembina' : 'Pelatih';
+  if (jenis === 'program_khusus') return 'Pembina';
+  if (namaEkstra && /bahasa\s+inggris/i.test(namaEkstra)) return 'Pembina';
+  return 'Pelatih';
 }
 
 /**
@@ -116,19 +121,38 @@ export function getCoachClassScopeKey(
     .join('|');
 }
 
+function normalizeClassSetKey(classes: string[]): string {
+  return classes
+    .map((c) => c.trim().replace(/^(kelas|kls)\s+/i, '').toUpperCase())
+    .filter(Boolean)
+    .sort((a, b) => a.localeCompare(b, 'id', { numeric: true }))
+    .join('|');
+}
+
 /**
  * Memformat daftar pembina suatu ekstra/program.
  * Bila ada beberapa pembina yang mengampu kelas yang sama, kelompok tersebut
- * ditulis sebagai "Pembina 1/Pembina 2" (dan seterusnya).
+ * ditulis sebagai "Pembina 1/Pembina 2" (untuk Program Khusus) atau
+ * "[Nama]/[Nama]" (untuk Ekstrakurikuler).
+ * Jika `parentKelas` diberikan dan cakupan kelas sama persis dengan induk,
+ * keterangan kelas tidak diulang agar tampilan tetap bersih.
  */
 export function formatAssignedCoachesSummary(
   coaches: MantraProfile[],
   ekstraId: string,
-  options?: { includeClass?: boolean; roleTitle?: 'Pembina' | 'Pelatih' }
+  options?: {
+    includeClass?: boolean;
+    roleTitle?: 'Pembina' | 'Pelatih';
+    parentKelas?: string;
+  }
 ): string {
   if (coaches.length === 0) return '';
   const includeClass = options?.includeClass ?? true;
   const roleTitle = options?.roleTitle ?? 'Pembina';
+  const parentKey =
+    options?.parentKelas && options.parentKelas !== 'Semua' && options.parentKelas !== '-'
+      ? normalizeClassSetKey(parseClassScopeInput(options.parentKelas))
+      : '';
 
   const groups: Array<{
     key: string;
@@ -158,18 +182,24 @@ export function formatAssignedCoachesSummary(
 
   return groups
     .map((group) => {
+      const groupKey = normalizeClassSetKey(group.classes);
+      const shouldShowClass =
+        includeClass &&
+        group.classes.length > 0 &&
+        (!parentKey || groupKey !== parentKey);
+
       if (group.coaches.length > 1) {
         const label =
           roleTitle === 'Pelatih'
             ? group.coaches.map((c) => c.nama).join('/')
             : group.indices.map((n) => `${roleTitle} ${n}`).join('/');
-        if (includeClass && group.classes.length > 0) {
+        if (shouldShowClass) {
           return `${label} (${group.classes.join(', ')})`;
         }
         return label;
       }
       const single = group.coaches[0];
-      if (includeClass && group.classes.length > 0) {
+      if (shouldShowClass) {
         return `${single.nama} (${group.classes.join(', ')})`;
       }
       return single.nama;

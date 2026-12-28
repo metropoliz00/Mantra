@@ -634,7 +634,7 @@ export async function downloadCoachAttendancePdf(params: {
     ),
   ]);
 
-  const coachRoleTitle = getCoachRoleTitle(ekstra.jenis);
+  const coachRoleTitle = getCoachRoleTitle(ekstra.jenis, ekstra.nama_ekstra);
   const singleCoachLabel = `${coachRoleTitle} ${ekstra.nama_ekstra}`;
 
   let y = drawDocumentHeader(
@@ -1288,9 +1288,9 @@ export async function downloadStudentAttendancePdf(params: {
     coachImgs,
     coachProfile,
     coachProfiles,
-    fallbackCoachLabel: `${getCoachRoleTitle(ekstra.jenis)} ${ekstra.nama_ekstra}`,
-    overrideSingleCoachLabel: `${getCoachRoleTitle(ekstra.jenis)} ${ekstra.nama_ekstra}`,
-    coachRoleTitle: getCoachRoleTitle(ekstra.jenis),
+    fallbackCoachLabel: `${getCoachRoleTitle(ekstra.jenis, ekstra.nama_ekstra)} ${ekstra.nama_ekstra}`,
+    overrideSingleCoachLabel: `${getCoachRoleTitle(ekstra.jenis, ekstra.nama_ekstra)} ${ekstra.nama_ekstra}`,
+    coachRoleTitle: getCoachRoleTitle(ekstra.jenis, ekstra.nama_ekstra),
     bulanTahun,
     showTtdPng,
     stackedHeadmasterWhenMultiCoach: true,
@@ -1482,9 +1482,9 @@ export async function downloadJournalPdf(params: {
       coachImgs,
       coachProfile,
       coachProfiles,
-      fallbackCoachLabel: `${getCoachRoleTitle(ekstra.jenis)} ${ekstra.nama_ekstra}`,
-      overrideSingleCoachLabel: `${getCoachRoleTitle(ekstra.jenis)} ${ekstra.nama_ekstra}`,
-      coachRoleTitle: getCoachRoleTitle(ekstra.jenis),
+      fallbackCoachLabel: `${getCoachRoleTitle(ekstra.jenis, ekstra.nama_ekstra)} ${ekstra.nama_ekstra}`,
+      overrideSingleCoachLabel: `${getCoachRoleTitle(ekstra.jenis, ekstra.nama_ekstra)} ${ekstra.nama_ekstra}`,
+      coachRoleTitle: getCoachRoleTitle(ekstra.jenis, ekstra.nama_ekstra),
       bulanTahun: entry.bulan_tahun || bulanTahun,
       showTtdPng,
       compactMargin: true,

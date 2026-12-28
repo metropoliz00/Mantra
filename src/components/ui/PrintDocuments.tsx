@@ -393,7 +393,7 @@ export function CoachAttendancePrintDoc({
     .filter((item): item is { meeting: MeetingDate; holiday: SchoolHoliday } => Boolean(item.holiday));
 
   const effectiveCoaches = resolveEffectiveCoaches(coachProfiles, coachProfile);
-  const coachRoleTitle = getCoachRoleTitle(ekstra.jenis);
+  const coachRoleTitle = getCoachRoleTitle(ekstra.jenis, ekstra.nama_ekstra);
   const singleCoachLabel = `${coachRoleTitle} ${ekstra.nama_ekstra}`;
   const hasMultipleCoaches = effectiveCoaches.length > 1;
   const isManyMeetings = meetings.length >= 6;
@@ -1480,9 +1480,9 @@ export function StudentAttendancePrintDoc({
                   headmasterProfile={headmasterProfile}
                   coachProfile={coachProfile}
                   coachProfiles={coachProfiles}
-                  fallbackCoachLabel={`${getCoachRoleTitle(ekstra.jenis)} ${ekstra.nama_ekstra}`}
-                  overrideSingleCoachLabel={`${getCoachRoleTitle(ekstra.jenis)} ${ekstra.nama_ekstra}`}
-                  coachRoleTitle={getCoachRoleTitle(ekstra.jenis)}
+                  fallbackCoachLabel={`${getCoachRoleTitle(ekstra.jenis, ekstra.nama_ekstra)} ${ekstra.nama_ekstra}`}
+                  overrideSingleCoachLabel={`${getCoachRoleTitle(ekstra.jenis, ekstra.nama_ekstra)} ${ekstra.nama_ekstra}`}
+                  coachRoleTitle={getCoachRoleTitle(ekstra.jenis, ekstra.nama_ekstra)}
                   bulanTahun={bulanTahun}
                   showTtdPng={showTtdPng}
                   stackedHeadmasterWhenMultiCoach
@@ -1631,9 +1631,9 @@ export function JournalPrintDoc({
             headmasterProfile={headmasterProfile}
             coachProfile={coachProfile}
             coachProfiles={coachProfiles}
-            fallbackCoachLabel={`${getCoachRoleTitle(ekstra.jenis)} ${ekstra.nama_ekstra}`}
-            overrideSingleCoachLabel={`${getCoachRoleTitle(ekstra.jenis)} ${ekstra.nama_ekstra}`}
-            coachRoleTitle={getCoachRoleTitle(ekstra.jenis)}
+            fallbackCoachLabel={`${getCoachRoleTitle(ekstra.jenis, ekstra.nama_ekstra)} ${ekstra.nama_ekstra}`}
+            overrideSingleCoachLabel={`${getCoachRoleTitle(ekstra.jenis, ekstra.nama_ekstra)} ${ekstra.nama_ekstra}`}
+            coachRoleTitle={getCoachRoleTitle(ekstra.jenis, ekstra.nama_ekstra)}
             bulanTahun={entry.bulan_tahun || bulanTahun}
             showTtdPng={showTtdPng}
             compactMargin

@@ -640,7 +640,7 @@ export function StudentAttendanceView({
                           coachProfile,
                           assignedCoaches,
                           selectedEkstraId,
-                          getCoachRoleTitle(selectedEkstra?.jenis)
+                          getCoachRoleTitle(selectedEkstra?.jenis, selectedEkstra?.nama_ekstra)
                         )} · `
                       : ''}
                     {students.length} siswa · {activeMeetings.length} pertemuan efektif ({getMonthYearLabel(bulanTahun)})
@@ -788,11 +788,7 @@ export function StudentAttendanceView({
                               P{activeMeeting.pertemuanKe} — {activeMeeting.fullDayLabel}
                             </div>
                             <div className="text-xs text-[#64748B] tabular-nums">
-                              Kelas {activeMeetingClassLabel} · {filteredMeetingStudents.length} siswa ditampilkan
-                              {activeMeetingClassLabel !== 'Semua' &&
-                              activeMeetingBaseStudents.length !== students.length
-                                ? ` (disaring dari ${students.length} total siswa)`
-                                : ''}
+                              Kelas {activeMeetingClassLabel} · {filteredMeetingStudents.length} siswa
                             </div>
                           </div>
 

@@ -36,9 +36,9 @@ const NAV_ITEMS: NavItem[] = [
     roles: [UserRole.ADMIN, UserRole.KEPALA_SEKOLAH, UserRole.PEMBINA],
   },
   {
-    id: 'absen-pembina',
-    label: 'Absen Pembina',
-    icon: UserCheck,
+    id: 'jurnal',
+    label: 'Jurnal Kegiatan',
+    icon: BookOpen,
     roles: [UserRole.ADMIN, UserRole.KEPALA_SEKOLAH, UserRole.PEMBINA],
   },
   {
@@ -48,9 +48,9 @@ const NAV_ITEMS: NavItem[] = [
     roles: [UserRole.ADMIN, UserRole.KEPALA_SEKOLAH, UserRole.PEMBINA],
   },
   {
-    id: 'jurnal',
-    label: 'Jurnal Kegiatan',
-    icon: BookOpen,
+    id: 'absen-pembina',
+    label: 'Absen Pembina',
+    icon: UserCheck,
     roles: [UserRole.ADMIN, UserRole.KEPALA_SEKOLAH, UserRole.PEMBINA],
   },
   // Khusus Admin (Pengelolaan Sistem & Data)

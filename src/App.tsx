@@ -16,6 +16,7 @@ import {
   fetchExtracurriculars,
   fetchHolidays,
   fetchJournals,
+  fetchMembersCountForUser,
   fetchProfiles,
   fetchSchoolProfile,
   fetchTeachers,
@@ -183,11 +184,14 @@ export default function App() {
           tahunAjaran: sp?.tahun_ajaran,
         }).map((m) => m.value);
 
+        const canViewAll =
+          activeUser.role === UserRole.ADMIN || activeUser.role === UserRole.KEPALA_SEKOLAH;
+
         const [
           ekstraList,
           teacherList,
           profileList,
-          memberCount,
+          allMemberCount,
           journalList,
           holidayList,
           settings,
@@ -195,11 +199,16 @@ export default function App() {
           fetchExtracurriculars(activeUser),
           fetchTeachers(),
           fetchProfiles(),
-          fetchAllMembersCount(),
+          canViewAll ? fetchAllMembersCount() : Promise.resolve(null),
           fetchJournals(activeUser, semesterMonths),
           fetchHolidays(targetBulan),
           fetchAppSettings(),
         ]);
+
+        const memberCount =
+          allMemberCount !== null
+            ? allMemberCount
+            : await fetchMembersCountForUser(activeUser, ekstraList);
 
         setSchoolProfile((prev) =>
           JSON.stringify(prev) === JSON.stringify(sp) ? prev : sp
