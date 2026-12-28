@@ -13,6 +13,7 @@ import { FormEvent, useState } from 'react';
 import { SupabaseErrorAlert } from '@/src/components/ui/SupabaseErrorAlert';
 import {
   getCoachEkstraDisplayLabel,
+  getCoachRoleTitle,
   parseClassScopeInput,
 } from '@/src/lib/classScope';
 import { generateRandomPassword, hashPassword } from '@/src/lib/crypto';
@@ -53,6 +54,62 @@ interface CoachFormState {
   is_active: boolean;
   existingHash?: string;
   ttd_url: string | null;
+}
+
+function suggestUsernameFromName(rawName: string): string {
+  return rawName
+    .split(',')[0]
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '.')
+    .replace(/^\.+|\.+$/g, '');
+}
+
+function splitSagaraCoachNames(rawValue: string): string[] {
+  const clean = (rawValue || '').trim();
+  if (!clean || clean === '-' || /^(belum ada|tidak ada|null|undefined)$/i.test(clean)) {
+    return [];
+  }
+  return clean
+    .split(/[;/&|\n]+/)
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0 && part !== '-');
+}
+
+interface ResolvedSagaraCoach {
+  nama: string;
+  nip: string;
+  teacher: Teacher | null;
+}
+
+function resolveSagaraCoachesForEkstra(
+  ekstra: Extracurricular,
+  teachers: Teacher[]
+): ResolvedSagaraCoach[] {
+  const raw = (ekstra.pembina_id || '').trim();
+  if (!raw || raw === '-') return [];
+
+  const exactTeacher = teachers.find((t) => t.id === raw);
+  if (exactTeacher) {
+    return [
+      {
+        nama: exactTeacher.nama.trim(),
+        nip: exactTeacher.nip || '-',
+        teacher: exactTeacher,
+      },
+    ];
+  }
+
+  return splitSagaraCoachNames(raw).map((nameSegment) => {
+    const matched = teachers.find(
+      (t) => t.nama.trim().toLowerCase() === nameSegment.toLowerCase()
+    );
+    return {
+      nama: matched ? matched.nama.trim() : nameSegment,
+      nip: matched?.nip || '-',
+      teacher: matched ?? null,
+    };
+  });
 }
 
 const ACCOUNT_TYPE_META: Record<
@@ -227,11 +284,19 @@ export function CoachManagementView({
     setError(null);
     setShowPassword(true);
     const isKepsek = (teacher.jabatan || '').toLowerCase().includes('kepala sekolah');
+    const teacherMatchesEkstra = (e: Extracurricular): boolean => {
+      if (e.pembina_id === teacher.id) return true;
+      return resolveSagaraCoachesForEkstra(e, teachers).some(
+        (c) =>
+          c.teacher?.id === teacher.id ||
+          c.nama.toLowerCase() === teacher.nama.trim().toLowerCase()
+      );
+    };
     const assignedPrograms = ekstras.filter(
-      (e) => e.jenis === 'program_khusus' && e.pembina_id === teacher.id
+      (e) => e.jenis === 'program_khusus' && teacherMatchesEkstra(e)
     );
     const assignedRegulars = ekstras.filter(
-      (e) => e.jenis !== 'program_khusus' && e.pembina_id === teacher.id
+      (e) => e.jenis !== 'program_khusus' && teacherMatchesEkstra(e)
     );
     const preferProgram =
       !isKepsek &&
@@ -244,14 +309,7 @@ export function CoachManagementView({
         ? 'pembina_program'
         : 'pembina_ekstra';
     const meta = ACCOUNT_TYPE_META[suggestedType];
-    const suggestedUsername = isKepsek
-      ? 'kepsek'
-      : teacher.nama
-          .split(',')[0]
-          .trim()
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, '.')
-          .replace(/^\.+|\.+$/g, '');
+    const suggestedUsername = isKepsek ? 'kepsek' : suggestUsernameFromName(teacher.nama);
 
     setFormModal({
       user_id: teacher.id,
@@ -267,7 +325,7 @@ export function CoachManagementView({
       password: generateRandomPassword(8),
       ekstra_ids: isKepsek
         ? []
-        : ekstras.filter((e) => e.pembina_id === teacher.id).map((e) => e.id),
+        : ekstras.filter(teacherMatchesEkstra).map((e) => e.id),
       ekstra_kelas_inputs: {},
       is_active: true,
       ttd_url: null,
@@ -304,6 +362,35 @@ export function CoachManagementView({
     });
   };
 
+  const applySagaraCoachCandidate = (
+    candidate: ResolvedSagaraCoach,
+    ekstra: Extracurricular
+  ) => {
+    const roleTitle = getCoachRoleTitle(ekstra.jenis, ekstra.nama_ekstra);
+    setFormModal((prev) => {
+      if (!prev) return prev;
+      const nextEkstraIds = prev.ekstra_ids.includes(ekstra.id)
+        ? prev.ekstra_ids
+        : [...prev.ekstra_ids, ekstra.id];
+      const defaultJabatan = ACCOUNT_TYPE_META[prev.account_type].defaultJabatan;
+      const shouldUpdateJabatan =
+        !prev.jabatan.trim() || prev.jabatan.trim() === defaultJabatan;
+      return {
+        ...prev,
+        user_id: candidate.teacher ? candidate.teacher.id : prev.user_id,
+        nama: candidate.nama,
+        nip: candidate.nip || prev.nip,
+        username: prev.username.trim()
+          ? prev.username
+          : suggestUsernameFromName(candidate.nama),
+        jabatan: shouldUpdateJabatan
+          ? candidate.teacher?.jabatan || `${roleTitle} ${ekstra.nama_ekstra}`
+          : prev.jabatan,
+        ekstra_ids: nextEkstraIds,
+      };
+    });
+  };
+
   const toggleEkstraId = (ekstraId: string) => {
     setFormModal((prev) => {
       if (!prev) return prev;
@@ -312,11 +399,57 @@ export function CoachManagementView({
       if (exists) {
         delete nextInputs[ekstraId];
       }
+      const nextEkstraIds = exists
+        ? prev.ekstra_ids.filter((id) => id !== ekstraId)
+        : [...prev.ekstra_ids, ekstraId];
+
+      let nextNama = prev.nama;
+      let nextNip = prev.nip;
+      let nextUserId = prev.user_id;
+      let nextUsername = prev.username;
+      let nextJabatan = prev.jabatan;
+
+      if (!exists && !prev.id) {
+        const targetEkstra = ekstras.find((e) => e.id === ekstraId);
+        if (targetEkstra) {
+          const candidates = resolveSagaraCoachesForEkstra(targetEkstra, teachers);
+          const unregistered = candidates.find(
+            (c) =>
+              !profiles.some(
+                (p) => p.nama.trim().toLowerCase() === c.nama.toLowerCase()
+              )
+          );
+          const picked = unregistered ?? candidates[0];
+          const defaultJabatan = ACCOUNT_TYPE_META[prev.account_type].defaultJabatan;
+          const roleTitle = getCoachRoleTitle(targetEkstra.jenis, targetEkstra.nama_ekstra);
+
+          if (!prev.nama.trim() && picked) {
+            nextNama = picked.nama;
+            if (prev.nip === '-' && picked.nip && picked.nip !== '-') {
+              nextNip = picked.nip;
+            }
+            if (picked.teacher) {
+              nextUserId = picked.teacher.id;
+            }
+            if (!prev.username.trim()) {
+              nextUsername = suggestUsernameFromName(picked.nama);
+            }
+          }
+          if (!prev.jabatan.trim() || prev.jabatan.trim() === defaultJabatan) {
+            nextJabatan =
+              picked?.teacher?.jabatan || `${roleTitle} ${targetEkstra.nama_ekstra}`;
+          }
+        }
+      }
+
       return {
         ...prev,
-        ekstra_ids: exists
-          ? prev.ekstra_ids.filter((id) => id !== ekstraId)
-          : [...prev.ekstra_ids, ekstraId],
+        user_id: nextUserId,
+        nama: nextNama,
+        nip: nextNip,
+        username: nextUsername,
+        jabatan: nextJabatan,
+        ekstra_ids: nextEkstraIds,
         ekstra_kelas_inputs: nextInputs,
       };
     });
@@ -880,6 +1013,45 @@ export function CoachManagementView({
                     }
                     className="w-full rounded-lg border border-[#BAE6FD] bg-white px-3 py-2 text-sm text-[#0F172A]"
                   />
+                  {!formModal.id && formModal.role === UserRole.PEMBINA && (() => {
+                    const suggestions: Array<{ candidate: ResolvedSagaraCoach; ekstra: Extracurricular }> = [];
+                    const seenKeys = new Set<string>();
+                    ekstras.forEach((ekstra) => {
+                      const matchesType =
+                        formModal.account_type === 'pembina_program'
+                          ? ekstra.jenis === 'program_khusus'
+                          : ekstra.jenis !== 'program_khusus';
+                      if (!matchesType) return;
+                      resolveSagaraCoachesForEkstra(ekstra, teachers).forEach((candidate) => {
+                        const alreadyExists = profiles.some(
+                          (p) =>
+                            p.nama.trim().toLowerCase() === candidate.nama.toLowerCase() &&
+                            p.ekstra_ids.includes(ekstra.id)
+                        );
+                        if (alreadyExists) return;
+                        const key = `${ekstra.id}__${candidate.nama.toLowerCase()}`;
+                        if (seenKeys.has(key)) return;
+                        seenKeys.add(key);
+                        suggestions.push({ candidate, ekstra });
+                      });
+                    });
+                    if (suggestions.length === 0) return null;
+                    return (
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                        <span className="text-[11px] text-[#64748B]">Terdeteksi di database:</span>
+                        {suggestions.map(({ candidate, ekstra }) => (
+                          <button
+                            key={`${ekstra.id}-${candidate.nama}`}
+                            type="button"
+                            onClick={() => applySagaraCoachCandidate(candidate, ekstra)}
+                            className="rounded-md border border-[#7DD3FC] bg-[#F0F9FF] px-2 py-0.5 text-[11px] font-medium text-[#0369A1] transition-colors hover:bg-[#E0F2FE]"
+                          >
+                            {candidate.nama} · {ekstra.nama_ekstra}
+                          </button>
+                        ))}
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 {formModal.role === UserRole.KEPALA_SEKOLAH && (
